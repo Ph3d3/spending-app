@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="manifest.json" />
+  <title>Bilancio Personale — Entrate, Spese &amp; Budget</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <!-- Chart.js for Spese vs Entrate + Media chart -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <!-- Tesseract.js for client-side receipt & screenshot OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">💶</span>
+          <div>
+            <h1>Bilancio <span id="headerYearBadge">2026</span></h1>
+            <p class="brand-sub">Entrate, Spese, Investimenti &amp; Spending Review</p>
+          </div>
+        </div>
+      </div>
+
+      <nav class="desktop-nav" aria-label="Navigazione principale">
+        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="transactions">Movimenti</button>
+        <button class="nav-btn" data-view="categories">Categorie &amp; Budget</button>
+        <button class="nav-btn" data-view="settings">Dati &amp; Backup</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <span id="syncStatusPill" class="badge badge-neutral hide-mobile" style="background:rgba(255,255,255,0.1);color:#cbd5e1;border-color:rgba(255,255,255,0.15);" title="Stato sincronizzazione">💾 Locale</span>
+        <select id="yearSelect" class="year-select" aria-label="Seleziona anno">
+          <option value="2025">2025</option>
+          <option value="2026" selected>2026</option>
+          <option value="2027">2027</option>
+        </select>
+        <button id="btnQuickScan" class="btn btn-outline-primary hide-mobile" title="Inserisci da foto scontrino o screenshot">
+          <span>📸</span> Scontrino
+        </button>
+        <button id="btnOpenAddModal" class="btn btn-primary hide-mobile">
+          <span>＋</span> Nuovo Movimento
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- VIEW 1: DASHBOARD (3-column Excel-inspired layout) -->
+      <section id="view-dashboard" class="view active">
+        <!-- Mobile quick summary strip -->
+        <div class="mobile-kpi-strip show-mobile">
+          <div class="kpi-mini kpi-expense">
+            <span class="kpi-label">Spese <span id="mobMonthName">Dicembre</span></span>
+            <strong id="mobMonthTotal">€ 0,00</strong>
+          </div>
+          <div class="kpi-mini kpi-income">
+            <span class="kpi-label">Entrate Anno</span>
+            <strong id="mobYearIncome">€ 0,00</strong>
+          </div>
+          <div class="kpi-mini kpi-delta">
+            <span class="kpi-label">Delta Anno</span>
+            <strong id="mobYearDelta">€ 0,00</strong>
+          </div>
+        </div>
+
+        <!-- Mobile dashboard section tabs -->
+        <div class="mobile-subtabs show-mobile" role="tablist">
+          <button class="subtab-btn active" data-dash-tab="center">Bilancio &amp; Grafico</button>
+          <button class="subtab-btn" data-dash-tab="left">Spese Mese</button>
+          <button class="subtab-btn" data-dash-tab="right">Budget &amp; Monitoraggio</button>
+        </div>
+
+        <div class="dashboard-grid">
+          <!-- LEFT COLUMN: Month Selector + Monthly Expenses List -->
+          <aside class="dash-col dash-left" data-dash-panel="left">
+            <div class="card">
+              <div class="card-header">
+                <label for="dashMonthSelect" class="sr-only">Seleziona mese</label>
+                <select id="dashMonthSelect" class="month-select"></select>
+                <button id="btnAddForMonth" class="btn-icon-sm" title="Aggiungi spesa in questo mese">＋</button>
+              </div>
+
+              <div class="month-total-box">
+                <span>TOTALE USCITE MESE</span>
+                <strong id="dashMonthTotal">€ 0,00</strong>
+              </div>
+
+              <div class="month-table-wrap">
+                <table class="compact-table" id="dashMonthTable">
+                  <thead>
+                    <tr>
+                      <th>SPESA</th>
+                      <th class="num">AMMONTARE</th>
+                      <th class="num">DATA</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashMonthTbody"></tbody>
+                </table>
+                <div id="dashMonthEmpty" class="empty-state hidden">
+                  Nessuna spesa registrata in questo mese.
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- CENTER COLUMN: BILANCIO ANNUALE + CHART -->
+          <div class="dash-col dash-center active-panel" data-dash-panel="center">
+            <div class="card">
+              <div class="card-header">
+                <h2>BILANCIO <span class="js-year-label">2026</span></h2>
+                <span class="badge badge-neutral" id="dashPercentBadge">Spese/Entrate: 0%</span>
+              </div>
+
+              <div class="table-scroll">
+                <table class="bilancio-table" id="bilancioTable">
+                  <thead>
+                    <tr>
+                      <th>MESE</th>
+                      <th class="num col-spese">SPESE</th>
+                      <th class="num col-entrate">ENTRATE</th>
+                      <th class="num col-invest">INVESTIMENTI</th>
+                      <th class="num">DELTA</th>
+                      <th class="num">% SPESE su ENTRATE</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bilancioTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <h3>Andamento Spese vs Entrate (con Media)</h3>
+                <div class="chart-legend-note">Linee tratteggiate = media mensile</div>
+              </div>
+              <div class="chart-container">
+                <canvas id="speseEntrateChart"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: BUDGET (Spending Review) + MONITORAGGIO -->
+          <aside class="dash-col dash-right" data-dash-panel="right">
+            <div class="card">
+              <div class="card-header">
+                <h2>BUDGET <span class="js-year-label">2026</span></h2>
+                <button class="btn-link" id="btnEditBudgetsFromDash">Modifica</button>
+              </div>
+              <div class="table-scroll">
+                <table class="compact-table budget-table">
+                  <thead>
+                    <tr>
+                      <th>CATEGORIA</th>
+                      <th class="num">PREVISTO</th>
+                      <th class="num">ATTUALE</th>
+                      <th class="num">RIMANENTE</th>
+                    </tr>
+                  </thead>
+                  <tbody id="budgetTbody"></tbody>
+                  <tfoot id="budgetTfoot"></tfoot>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2>MONITORAGGIO</h2>
+                <span class="muted-hint">Senza limite</span>
+              </div>
+              <div class="table-scroll">
+                <table class="compact-table monitor-table">
+                  <thead>
+                    <tr>
+                      <th>CATEGORIA</th>
+                      <th class="num">IMPORTO</th>
+                    </tr>
+                  </thead>
+                  <tbody id="monitoringTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 2: MOVIMENTI (Spese / Entrate / Investimenti) -->
+      <section id="view-transactions" class="view">
+        <div class="card">
+          <div class="tx-header">
+            <div class="tx-type-tabs" role="tablist">
+              <button class="tx-tab active" data-tx-type="expense">Spese</button>
+              <button class="tx-tab" data-tx-type="income">Entrate</button>
+              <button class="tx-tab" data-tx-type="investment">Investimenti</button>
+            </div>
+            <div class="tx-actions">
+              <button id="btnTxScan" class="btn btn-outline-primary">📸 Da Scontrino</button>
+              <button id="btnTxAdd" class="btn btn-primary">＋ Aggiungi</button>
+            </div>
+          </div>
+
+          <div class="tx-filters">
+            <input type="search" id="txSearch" class="input" placeholder="Cerca descrizione..." />
+            <select id="txMonthFilter" class="input">
+              <option value="all">Tutti i mesi</option>
+            </select>
+            <select id="txCategoryFilter" class="input">
+              <option value="all">Tutte le categorie</option>
+            </select>
+            <select id="txSplitFilter" class="input">
+              <option value="all">Da dividere: Tutti</option>
+              <option value="SI">Da dividere: SI</option>
+              <option value="NO">Da dividere: NO</option>
+            </select>
+          </div>
+
+          <div class="tx-summary-bar">
+            <span>Risultati: <strong id="txCount">0</strong></span>
+            <span>Totale filtrato: <strong id="txFilteredTotal">€ 0,00</strong></span>
+          </div>
+
+          <!-- Desktop Table -->
+          <div class="table-scroll hide-mobile">
+            <table class="tx-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>DESCRIZIONE</th>
+                  <th class="num">AMMONTARE</th>
+                  <th>DATA</th>
+                  <th>CATEGORIA</th>
+                  <th>DA DIVIDERE?</th>
+                  <th>RIMBORSATO?</th>
+                  <th class="num">MESE</th>
+                  <th class="num">AZIONI</th>
+                </tr>
+              </thead>
+              <tbody id="txTbody"></tbody>
+            </table>
+          </div>
+
+          <!-- Mobile Card List -->
+          <div id="txMobileList" class="tx-mobile-list show-mobile"></div>
+
+          <div id="txEmpty" class="empty-state hidden">
+            Nessun movimento trovato con i filtri selezionati.
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: CATEGORIE & BUDGET -->
+      <section id="view-categories" class="view">
+        <div class="cat-layout">
+          <div class="card">
+            <div class="card-header">
+              <h2>Nuova Categoria</h2>
+            </div>
+            <form id="newCategoryForm" class="cat-form">
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label for="catNameInput">Nome categoria</label>
+                  <input type="text" id="catNameInput" class="input" placeholder="es. animali, viaggi, palestra..." required />
+                </div>
+                <div class="form-group">
+                  <label for="catTrackingSelect">Sezione Dashboard</label>
+                  <select id="catTrackingSelect" class="input">
+                    <option value="none">Nessuna (solo elenco)</option>
+                    <option value="budget">Budget (con limite)</option>
+                    <option value="monitoring">Monitoraggio (senza limite)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row" id="newCatBudgetRow" style="display:none;">
+                <div class="form-group">
+                  <label for="catBudgetInput">Budget previsto annuo (€)</label>
+                  <input type="number" step="0.01" min="0" id="catBudgetInput" class="input" placeholder="es. 500" />
+                </div>
+                <div class="form-group flex-1">
+                  <label for="catNoteInput">Nota (opzionale)</label>
+                  <input type="text" id="catNoteInput" class="input" placeholder="es. rev gennaio" />
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">＋ Aggiungi Categoria</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Categorie Personalizzate (<span id="catCount">0</span>)</h2>
+              <span class="muted-hint">Modifica budget, sezione o nome in qualsiasi momento</span>
+            </div>
+            <div id="categoriesList" class="categories-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: DATI & BACKUP -->
+      <section id="view-settings" class="view">
+        <div class="settings-grid">
+          <div class="card">
+            <h2>☁️ Sincronizzazione Cloud (Supabase)</h2>
+            <p class="muted-hint">Collega un database gratuito Supabase per sincronizzare automaticamente spese ed entrate tra PC e Smartphone.</p>
+            <form id="syncForm" class="tx-form">
+              <div class="form-group">
+                <label for="syncUrl">Supabase Project URL</label>
+                <input type="url" id="syncUrl" class="input" placeholder="https://xxxx.supabase.co" />
+              </div>
+              <div class="form-group">
+                <label for="syncAnonKey">Supabase Anon Key</label>
+                <input type="password" id="syncAnonKey" class="input" placeholder="eyJhbGciOi..." />
+              </div>
+              <div class="form-group">
+                <label for="syncProfileId">ID Profilo (usa lo stesso su PC e Mobile)</label>
+                <input type="text" id="syncProfileId" class="input" value="principale" />
+              </div>
+              <div class="settings-actions">
+                <button type="submit" class="btn btn-primary">☁️ Salva &amp; Sincronizza</button>
+                <button type="button" id="btnCopySql" class="btn btn-outline-primary">📋 Copia SQL Tabella</button>
+              </div>
+              <div id="syncFeedback" class="muted-hint"></div>
+            </form>
+          </div>
+
+          <div class="card">
+            <h2>Esporta &amp; Importa</h2>
+            <p class="muted-hint">Tutti i dati sono salvati localmente nel tuo browser. Puoi esportare un backup JSON o un file CSV per Excel.</p>
+            <div class="settings-actions">
+              <button id="btnExportJson" class="btn btn-primary">⬇ Esporta Backup (JSON)</button>
+              <label class="btn btn-outline-primary file-btn">
+                ⬆ Importa Backup (JSON)
+                <input type="file" id="inputImportJson" accept=".json,application/json" hidden />
+              </label>
+              <button id="btnExportCsv" class="btn btn-secondary">📊 Esporta CSV (Excel)</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Dati Demo &amp; Reset</h2>
+            <p class="muted-hint">Puoi ricaricare i dati di esempio 2026 oppure svuotare tutto per iniziare da zero con i tuoi dati reali.</p>
+            <div class="settings-actions">
+              <button id="btnLoadDemo" class="btn btn-secondary">🔄 Ripristina Dati Demo 2026</button>
+              <button id="btnClearAll" class="btn btn-danger">🗑 Svuota Tutti i Dati</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="mobile-bottom-nav show-mobile" aria-label="Navigazione mobile">
+      <button class="mob-nav-btn active" data-view="dashboard">
+        <span class="mob-icon">📊</span>
+        <span>Dashboard</span>
+      </button>
+      <button class="mob-nav-btn" data-view="transactions">
+        <span class="mob-icon">📋</span>
+        <span>Movimenti</span>
+      </button>
+      <button class="mob-nav-fab" id="btnMobAdd" aria-label="Aggiungi movimento">
+        <span>＋</span>
+      </button>
+      <button class="mob-nav-btn" data-view="categories">
+        <span class="mob-icon">🏷️</span>
+        <span>Categorie</span>
+      </button>
+      <button class="mob-nav-btn" data-view="settings">
+        <span class="mob-icon">⚙️</span>
+        <span>Dati</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- MODAL: ADD / EDIT TRANSACTION + RECEIPT OCR -->
+  <div id="txModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="txModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2 id="txModalTitle">Nuovo Movimento</h2>
+        <button id="btnCloseTxModal" class="btn-icon-close" aria-label="Chiudi">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Type Switcher -->
+        <div class="segmented-control" id="modalTypeSwitch">
+          <button type="button" class="seg-btn active" data-type="expense">Spesa</button>
+          <button type="button" class="seg-btn" data-type="income">Entrata</button>
+          <button type="button" class="seg-btn" data-type="investment">Investimento</button>
+        </div>
+
+        <!-- Receipt / Screenshot Scanner Box -->
+        <div class="ocr-box" id="ocrBox">
+          <div class="ocr-box-header">
+            <div>
+              <strong>📸 Carica Scontrino o Screenshot</strong>
+              <p>Estrae importo, data, descrizione e suggerisce la categoria</p>
+            </div>
+            <label class="btn btn-outline-primary btn-sm file-btn">
+              Scegli Foto
+              <input type="file" id="receiptFileInput" accept="image/*" capture="environment" hidden />
+            </label>
+          </div>
+          <div id="ocrPreviewArea" class="ocr-preview hidden">
+            <img id="ocrPreviewImg" alt="Anteprima scontrino" />
+            <div class="ocr-status">
+              <div id="ocrStatusText" class="ocr-status-text">Analisi in corso...</div>
+              <div class="ocr-progress-bar"><div id="ocrProgressFill" class="ocr-progress-fill"></div></div>
+              <div id="ocrSuggestionBanner" class="ocr-suggestion hidden"></div>
+            </div>
+          </div>
+        </div>
+
+        <form id="txForm" class="tx-form">
+          <input type="hidden" id="txEditId" />
+
+          <div class="form-row">
+            <div class="form-group amount-group">
+              <label for="txAmount">Ammontare (€)</label>
+              <input type="number" step="0.01" min="0.01" inputmode="decimal" id="txAmount" class="input input-lg" placeholder="0,00" required />
+            </div>
+            <div class="form-group">
+              <label for="txDate">Data</label>
+              <input type="date" id="txDate" class="input input-lg" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="txDescription">Descrizione</label>
+            <input type="text" id="txDescription" class="input" placeholder="es. Spesa Lidl, Benzina Ford, Stipendio..." required />
+          </div>
+
+          <div class="form-group" id="txCategoryGroup">
+            <div class="label-row">
+              <label for="txCategorySelect">Categoria</label>
+              <span id="catSuggestionPill" class="suggestion-pill hidden"></span>
+            </div>
+            <div id="txCategoryChips" class="category-chips"></div>
+            <select id="txCategorySelect" class="input mt-xs"></select>
+          </div>
+
+          <div class="form-row split-row" id="txSplitGroup">
+            <div class="form-group flex-1">
+              <label>Da dividere?</label>
+              <div class="toggle-pair" id="txSplitToggle">
+                <button type="button" class="toggle-btn active" data-val="NO">NO</button>
+                <button type="button" class="toggle-btn" data-val="SI">SI</button>
+              </div>
+            </div>
+            <div class="form-group flex-1" id="txReimbursedGroup">
+              <label>Rimborsato?</label>
+              <div class="toggle-pair" id="txReimbursedToggle">
+                <button type="button" class="toggle-btn active" data-val="/">/</button>
+                <button type="button" class="toggle-btn" data-val="SI">SI</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="btnCancelTx" class="btn btn-secondary">Annulla</button>
+            <button type="submit" class="btn btn-primary btn-save">Salva Movimento</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

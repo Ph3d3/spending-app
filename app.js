@@ -1,0 +1,1106 @@
+import {
+  MONTHS_IT,
+  INCOME_CATEGORIES,
+  INVESTMENT_CATEGORIES,
+  DEFAULT_EXPENSE_CATEGORIES,
+  createDemoTransactions,
+  loadState,
+  saveState,
+  formatEUR,
+  formatEURCompact,
+  formatDateIT
+} from './data.js';
+import { suggestCategory, runReceiptOCR } from './ocr.js';
+import {
+  SUPABASE_SETUP_SQL,
+  loadSyncConfig,
+  saveSyncConfig,
+  isSyncConfigured,
+  pullFromSupabase,
+  pushToSupabase
+} from './sync.js';
+
+let state = loadState();
+let selectedYear = 2026;
+let selectedMonth = 11; // 0-indexed (11 = DICEMBRE)
+let activeView = 'dashboard';
+let activeTxType = 'expense';
+let modalType = 'expense';
+let suggestedCatName = null;
+let chartInstance = null;
+
+// DOM Helpers
+const $ = (id) => document.getElementById(id);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(showToast._timer);
+  showToast._timer = setTimeout(() => el.classList.add('hidden'), 2800);
+}
+
+function getYearTransactions(type = null) {
+  return state.transactions.filter((t) => {
+    const y = parseInt((t.date || '').slice(0, 4), 10);
+    if (y !== selectedYear) return false;
+    if (type && t.type !== type) return false;
+    return true;
+  });
+}
+
+function getMonthIndex(isoDate) {
+  if (!isoDate || isoDate.length < 7) return -1;
+  return parseInt(isoDate.slice(5, 7), 10) - 1;
+}
+
+// Navigation & View Switching
+function switchView(viewName) {
+  activeView = viewName;
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+  $$('.nav-btn, .mob-nav-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === viewName);
+  });
+  renderAll();
+}
+
+function initNavigation() {
+  $$('.nav-btn, .mob-nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  // Mobile dashboard subtabs
+  $$('.subtab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.dashTab;
+      $$('.subtab-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      $$('.dash-col').forEach((col) => {
+        col.classList.toggle('active-panel', col.dataset.dashPanel === target);
+      });
+    });
+  });
+
+  $('yearSelect').addEventListener('change', (e) => {
+    selectedYear = parseInt(e.target.value, 10);
+    $('headerYearBadge').textContent = selectedYear;
+    $$('.js-year-label').forEach((el) => (el.textContent = selectedYear));
+    renderAll();
+  });
+
+  // Populate month selects
+  const dashMonthSelect = $('dashMonthSelect');
+  const txMonthFilter = $('txMonthFilter');
+  MONTHS_IT.forEach((m, idx) => {
+    const opt1 = new Option(m, idx);
+    dashMonthSelect.add(opt1);
+    const opt2 = new Option(m, idx);
+    txMonthFilter.add(opt2);
+  });
+  dashMonthSelect.value = selectedMonth;
+  dashMonthSelect.addEventListener('change', (e) => {
+    selectedMonth = parseInt(e.target.value, 10);
+    renderDashboardLeft();
+    renderBilancioTable();
+  });
+
+  $('btnEditBudgetsFromDash').addEventListener('click', () => switchView('categories'));
+}
+
+// Render Dashboard Left Column (Monthly Expenses)
+function renderDashboardLeft() {
+  const expenses = getYearTransactions('expense')
+    .filter((t) => getMonthIndex(t.date) === selectedMonth)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const total = expenses.reduce((s, t) => s + Number(t.amount || 0), 0);
+  $('dashMonthTotal').textContent = formatEUR(total);
+  $('mobMonthName').textContent = MONTHS_IT[selectedMonth].slice(0, 3);
+  $('mobMonthTotal').textContent = formatEURCompact(total);
+
+  const tbody = $('dashMonthTbody');
+  const emptyEl = $('dashMonthEmpty');
+  tbody.innerHTML = '';
+
+  if (expenses.length === 0) {
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+  emptyEl.classList.add('hidden');
+
+  const maxAmt = Math.max(...expenses.map((e) => Number(e.amount || 0)), 1);
+  expenses.forEach((tx) => {
+    const tr = document.createElement('tr');
+    const ratio = Math.min(1, Number(tx.amount || 0) / maxAmt);
+    const alpha = (0.04 + ratio * 0.24).toFixed(2);
+    tr.innerHTML = `
+      <td class="desc-cell" title="${escapeHtml(tx.description)}">${escapeHtml(tx.description)}</td>
+      <td class="num" style="background: rgba(220, 38, 38, ${alpha}); font-weight: 600;">${formatEUR(tx.amount)}</td>
+      <td class="num">${formatDateIT(tx.date)}</td>
+    `;
+    tr.addEventListener('click', () => openTxModal('expense', tx));
+    tbody.appendChild(tr);
+  });
+}
+
+// Render Dashboard Center (Bilancio Table + Chart)
+function computeMonthlySummary() {
+  const yearTx = getYearTransactions();
+  const months = MONTHS_IT.map((name, idx) => ({
+    idx,
+    name,
+    expense: 0,
+    income: 0,
+    investment: 0
+  }));
+
+  yearTx.forEach((tx) => {
+    const mIdx = getMonthIndex(tx.date);
+    if (mIdx < 0 || mIdx > 11) return;
+    const amt = Number(tx.amount || 0);
+    if (tx.type === 'expense') months[mIdx].expense += amt;
+    else if (tx.type === 'income') months[mIdx].income += amt;
+    else if (tx.type === 'investment') months[mIdx].investment += amt;
+  });
+
+  const sumExpense = months.reduce((s, m) => s + m.expense, 0);
+  const sumIncome = months.reduce((s, m) => s + m.income, 0);
+  const sumInvest = months.reduce((s, m) => s + m.investment, 0);
+  const activeMonthsExp = months.filter((m) => m.expense > 0).length || 1;
+  const activeMonthsInc = months.filter((m) => m.income > 0).length || 1;
+  const activeMonthsInv = months.filter((m) => m.investment > 0).length || 1;
+
+  return {
+    months,
+    sumExpense,
+    sumIncome,
+    sumInvest,
+    sumDelta: sumIncome - sumExpense,
+    avgExpense: sumExpense / activeMonthsExp,
+    avgIncome: sumIncome / activeMonthsInc,
+    avgInvest: sumInvest / activeMonthsInv
+  };
+}
+
+function renderBilancioTable() {
+  const summary = computeMonthlySummary();
+  const tbody = $('bilancioTbody');
+  tbody.innerHTML = '';
+
+  const totalPct = summary.sumIncome > 0 ? Math.round((summary.sumExpense / summary.sumIncome) * 100) : 0;
+  $('dashPercentBadge').textContent = `Spese/Entrate: ${totalPct}%`;
+  $('mobYearIncome').textContent = formatEURCompact(summary.sumIncome);
+  $('mobYearDelta').textContent = formatEURCompact(summary.sumDelta);
+
+  // Somma Row
+  const sumTr = document.createElement('tr');
+  sumTr.className = 'summary-row';
+  sumTr.innerHTML = `
+    <td>Somma</td>
+    <td class="num">${formatEURCompact(summary.sumExpense)}</td>
+    <td class="num">${formatEURCompact(summary.sumIncome)}</td>
+    <td class="num">${formatEURCompact(summary.sumInvest)}</td>
+    <td class="num ${summary.sumDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${formatEURCompact(summary.sumDelta)}</td>
+    <td class="num">${totalPct}%</td>
+  `;
+  tbody.appendChild(sumTr);
+
+  // Media Row
+  const avgDelta = summary.avgIncome - summary.avgExpense;
+  const avgPct = summary.avgIncome > 0 ? ((summary.avgExpense / summary.avgIncome) * 100).toFixed(1) : '0.0';
+  const avgTr = document.createElement('tr');
+  avgTr.className = 'summary-row';
+  avgTr.innerHTML = `
+    <td>Media</td>
+    <td class="num">${formatEURCompact(summary.avgExpense)}</td>
+    <td class="num">${formatEURCompact(summary.avgIncome)}</td>
+    <td class="num">${formatEURCompact(summary.avgInvest)}</td>
+    <td class="num ${avgDelta >= 0 ? 'delta-pos' : 'delta-neg'}">${formatEURCompact(avgDelta)}</td>
+    <td class="num">${avgPct}%</td>
+  `;
+  tbody.appendChild(avgTr);
+
+  // 12 Month Rows
+  const maxExp = Math.max(...summary.months.map((m) => m.expense), 1);
+  const maxInc = Math.max(...summary.months.map((m) => m.income), 1);
+
+  summary.months.forEach((m) => {
+    const delta = m.income - m.expense;
+    const pct = m.income > 0 ? Math.round((m.expense / m.income) * 100) : 0;
+    const expAlpha = m.expense > 0 ? (0.06 + (m.expense / maxExp) * 0.25).toFixed(2) : 0;
+    const incAlpha = m.income > 0 ? (0.06 + (m.income / maxInc) * 0.22).toFixed(2) : 0;
+
+    const tr = document.createElement('tr');
+    tr.className = `month-row ${m.idx === selectedMonth ? 'selected-month' : ''}`;
+    tr.innerHTML = `
+      <td>${m.name}</td>
+      <td class="num" style="background: rgba(220,38,38,${expAlpha})">${formatEURCompact(m.expense)}</td>
+      <td class="num" style="background: rgba(22,163,74,${incAlpha})">${formatEURCompact(m.income)}</td>
+      <td class="num">${formatEURCompact(m.investment)}</td>
+      <td class="num ${delta >= 0 ? 'delta-pos' : 'delta-neg'}">${formatEURCompact(delta)}</td>
+      <td class="num">${pct}%</td>
+    `;
+    tr.addEventListener('click', () => {
+      selectedMonth = m.idx;
+      $('dashMonthSelect').value = selectedMonth;
+      renderDashboardLeft();
+      renderBilancioTable();
+    });
+    tbody.appendChild(tr);
+  });
+
+  renderChart(summary);
+}
+
+function renderChart(summary) {
+  const ctx = $('speseEntrateChart');
+  if (!ctx || typeof window.Chart === 'undefined') return;
+
+  const labels = MONTHS_IT.map((m) => m.slice(0, 3));
+  const expData = summary.months.map((m) => Math.round(m.expense * 100) / 100);
+  const incData = summary.months.map((m) => Math.round(m.income * 100) / 100);
+  const avgExpLine = new Array(12).fill(Math.round(summary.avgExpense * 100) / 100);
+  const avgIncLine = new Array(12).fill(Math.round(summary.avgIncome * 100) / 100);
+
+  if (chartInstance) {
+    chartInstance.destroy();
+  }
+
+  chartInstance = new window.Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Spese',
+          data: expData,
+          borderColor: '#dc2626',
+          backgroundColor: '#dc2626',
+          pointStyle: 'triangle',
+          pointRadius: 5,
+          borderWidth: 2.2,
+          tension: 0.15
+        },
+        {
+          label: 'Entrate',
+          data: incData,
+          borderColor: '#16a34a',
+          backgroundColor: '#16a34a',
+          pointStyle: 'circle',
+          pointRadius: 4.5,
+          borderWidth: 2.2,
+          tension: 0.15
+        },
+        {
+          label: 'Media Spese',
+          data: avgExpLine,
+          borderColor: 'rgba(220, 38, 38, 0.45)',
+          borderDash: [6, 5],
+          borderWidth: 1.5,
+          pointRadius: 0
+        },
+        {
+          label: 'Media Entrate',
+          data: avgIncLine,
+          borderColor: 'rgba(22, 163, 74, 0.45)',
+          borderDash: [6, 5],
+          borderWidth: 1.5,
+          pointRadius: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: {
+          position: 'top',
+          labels: { usePointStyle: true, boxWidth: 8, font: { size: 11 } }
+        },
+        tooltip: {
+          callbacks: {
+            label: (c) => `${c.dataset.label}: ${formatEUR(c.parsed.y)}`
+          }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            callback: (v) => '€ ' + v.toLocaleString('it-IT')
+          }
+        }
+      }
+    }
+  });
+}
+
+// Render Dashboard Right Column (Budget & Monitoraggio)
+function renderBudgetAndMonitoring() {
+  const expenses = getYearTransactions('expense');
+  const spentByCategory = {};
+  expenses.forEach((tx) => {
+    spentByCategory[tx.category] = (spentByCategory[tx.category] || 0) + Number(tx.amount || 0);
+  });
+
+  // BUDGET
+  const budgetCats = state.categories.filter((c) => c.tracking === 'budget');
+  const budgetTbody = $('budgetTbody');
+  const budgetTfoot = $('budgetTfoot');
+  budgetTbody.innerHTML = '';
+
+  let totalPlanned = 0;
+  let totalActual = 0;
+
+  budgetCats.forEach((cat) => {
+    const planned = Number(cat.budget || 0);
+    const actual = spentByCategory[cat.name] || 0;
+    const remaining = planned - actual;
+    const pctRem = planned > 0 ? Math.round((remaining / planned) * 100) : 0;
+
+    totalPlanned += planned;
+    totalActual += actual;
+
+    const isOver = remaining < 0;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>
+        <span class="budget-cat-name">${escapeHtml(cat.name)}</span>
+        ${cat.note ? `<span class="budget-note">${escapeHtml(cat.note)}</span>` : ''}
+      </td>
+      <td class="num">${formatEURCompact(planned)}</td>
+      <td class="num">${formatEURCompact(actual)}</td>
+      <td class="num ${isOver ? 'over-budget' : 'under-budget'}">
+        ${formatEURCompact(remaining)}
+        <span class="budget-note" style="color: inherit">${pctRem}%</span>
+      </td>
+    `;
+    tr.title = 'Clicca per filtrare i movimenti di questa categoria';
+    tr.addEventListener('click', () => {
+      activeTxType = 'expense';
+      $('txCategoryFilter').value = cat.name;
+      switchView('transactions');
+    });
+    budgetTbody.appendChild(tr);
+  });
+
+  const totalRem = totalPlanned - totalActual;
+  const totalUsedPct = totalPlanned > 0 ? Math.round((totalActual / totalPlanned) * 100) : 0;
+  budgetTfoot.innerHTML = `
+    <tr>
+      <td>TOTALE</td>
+      <td class="num">${formatEURCompact(totalPlanned)}</td>
+      <td class="num">${formatEURCompact(totalActual)}</td>
+      <td class="num ${totalRem < 0 ? 'delta-neg' : 'delta-pos'}">
+        ${formatEURCompact(totalRem)}
+        <span class="budget-note">${totalUsedPct}% speso</span>
+      </td>
+    </tr>
+  `;
+
+  // MONITORAGGIO
+  const monCats = state.categories.filter((c) => c.tracking === 'monitoring');
+  const monTbody = $('monitoringTbody');
+  monTbody.innerHTML = '';
+  monCats.forEach((cat) => {
+    const actual = spentByCategory[cat.name] || 0;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><span class="budget-cat-name">${escapeHtml(cat.name)}</span></td>
+      <td class="num" style="font-weight: 600;">${formatEURCompact(actual)}</td>
+    `;
+    tr.addEventListener('click', () => {
+      activeTxType = 'expense';
+      $('txCategoryFilter').value = cat.name;
+      switchView('transactions');
+    });
+    monTbody.appendChild(tr);
+  });
+}
+
+// Render Transactions View (Spese / Entrate / Investimenti)
+function populateTransactionCategoryFilter() {
+  const sel = $('txCategoryFilter');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="all">Tutte le categorie</option>';
+
+  const list =
+    activeTxType === 'expense'
+      ? state.categories.map((c) => c.name)
+      : activeTxType === 'income'
+      ? INCOME_CATEGORIES
+      : INVESTMENT_CATEGORIES;
+
+  list.forEach((name) => sel.add(new Option(name, name)));
+  if (list.includes(prev)) sel.value = prev;
+  else sel.value = 'all';
+}
+
+function renderTransactionsView() {
+  $$('.tx-tab').forEach((t) => t.classList.toggle('active', t.dataset.txType === activeTxType));
+  populateTransactionCategoryFilter();
+
+  const search = ($('txSearch').value || '').toLowerCase().trim();
+  const monthFilter = $('txMonthFilter').value;
+  const catFilter = $('txCategoryFilter').value;
+  const splitFilter = $('txSplitFilter').value;
+
+  const filtered = getYearTransactions(activeTxType)
+    .filter((tx) => {
+      if (search && !(tx.description || '').toLowerCase().includes(search)) return false;
+      if (monthFilter !== 'all' && getMonthIndex(tx.date) !== parseInt(monthFilter, 10)) return false;
+      if (catFilter !== 'all' && tx.category !== catFilter) return false;
+      if (splitFilter !== 'all' && (tx.split || 'NO') !== splitFilter) return false;
+      return true;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+
+  $('txCount').textContent = filtered.length;
+  const sum = filtered.reduce((s, t) => s + Number(t.amount || 0), 0);
+  $('txFilteredTotal').textContent = formatEUR(sum);
+
+  const table = document.querySelector('.tx-table');
+  table.className = `tx-table type-${activeTxType}`;
+
+  const tbody = $('txTbody');
+  const mobList = $('txMobileList');
+  const emptyEl = $('txEmpty');
+  tbody.innerHTML = '';
+  mobList.innerHTML = '';
+
+  if (filtered.length === 0) {
+    emptyEl.classList.remove('hidden');
+    return;
+  }
+  emptyEl.classList.add('hidden');
+
+  filtered.forEach((tx, idx) => {
+    const mNum = getMonthIndex(tx.date) + 1;
+    // Desktop row
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx + 1}</td>
+      <td>${escapeHtml(tx.description)}</td>
+      <td class="num" style="font-weight:700">${formatEUR(tx.amount)}</td>
+      <td>${formatDateIT(tx.date)}</td>
+      <td><span class="cat-badge">${escapeHtml(tx.category || '-')}</span></td>
+      <td>${tx.split === 'SI' ? '<span class="pill-si">SI</span>' : 'NO'}</td>
+      <td>${tx.reimbursed === 'SI' ? '<span class="pill-si pill-reimb">SI</span>' : '/'}</td>
+      <td class="num">${mNum}</td>
+      <td class="num">
+        <button class="btn-link js-edit">Modifica</button>
+        <button class="btn-link js-del" style="color:var(--expense); margin-left:8px;">Elimina</button>
+      </td>
+    `;
+    tr.querySelector('.js-edit').addEventListener('click', () => openTxModal(tx.type, tx));
+    tr.querySelector('.js-del').addEventListener('click', () => deleteTransaction(tx.id));
+    tbody.appendChild(tr);
+
+    // Mobile card
+    const card = document.createElement('div');
+    card.className = 'tx-card-mob';
+    card.innerHTML = `
+      <div class="tx-card-mob-left">
+        <div class="tx-card-mob-title">${escapeHtml(tx.description)}</div>
+        <div class="tx-card-mob-meta">
+          <span>${formatDateIT(tx.date)}</span>
+          <span class="cat-badge">${escapeHtml(tx.category || '-')}</span>
+          ${tx.split === 'SI' ? '<span class="pill-si">Da dividere</span>' : ''}
+        </div>
+      </div>
+      <div class="tx-card-mob-right">
+        <div class="tx-card-mob-amount">${formatEUR(tx.amount)}</div>
+        <div>
+          <button class="btn-link js-edit">Modifica</button>
+          <button class="btn-link js-del" style="color:var(--expense); margin-left:6px;">✕</button>
+        </div>
+      </div>
+    `;
+    card.querySelector('.js-edit').addEventListener('click', () => openTxModal(tx.type, tx));
+    card.querySelector('.js-del').addEventListener('click', () => deleteTransaction(tx.id));
+    mobList.appendChild(card);
+  });
+}
+
+function deleteTransaction(id) {
+  if (!confirm('Eliminare questo movimento?')) return;
+  state.transactions = state.transactions.filter((t) => t.id !== id);
+  saveState(state);
+  syncPushBackground();
+  renderAll();
+  showToast('Movimento eliminato');
+}
+
+// Render Categories & Budget View
+function renderCategoriesView() {
+  $('catCount').textContent = state.categories.length;
+  const container = $('categoriesList');
+  container.innerHTML = '';
+
+  state.categories.forEach((cat, idx) => {
+    const card = document.createElement('div');
+    card.className = 'cat-card';
+    card.innerHTML = `
+      <div class="cat-card-top">
+        <input type="text" class="input js-cat-name" value="${escapeHtml(cat.name)}" aria-label="Nome categoria" />
+        <button class="btn btn-danger btn-sm js-cat-del" title="Elimina categoria">✕</button>
+      </div>
+      <div class="cat-card-controls">
+        <select class="input js-cat-track" aria-label="Sezione dashboard">
+          <option value="none" ${cat.tracking === 'none' ? 'selected' : ''}>Solo elenco</option>
+          <option value="budget" ${cat.tracking === 'budget' ? 'selected' : ''}>Budget</option>
+          <option value="monitoring" ${cat.tracking === 'monitoring' ? 'selected' : ''}>Monitoraggio</option>
+        </select>
+        <input type="number" step="0.01" min="0" class="input js-cat-budget"
+          placeholder="Budget €"
+          value="${cat.budget != null ? cat.budget : ''}"
+          ${cat.tracking !== 'budget' ? 'disabled' : ''} />
+      </div>
+      <input type="text" class="input js-cat-note" placeholder="Nota budget (opzionale)"
+        value="${escapeHtml(cat.note || '')}"
+        ${cat.tracking !== 'budget' ? 'style="display:none"' : ''} />
+    `;
+
+    const nameInput = card.querySelector('.js-cat-name');
+    const trackSelect = card.querySelector('.js-cat-track');
+    const budgetInput = card.querySelector('.js-cat-budget');
+    const noteInput = card.querySelector('.js-cat-note');
+
+    nameInput.addEventListener('change', () => {
+      const oldName = cat.name;
+      const newName = nameInput.value.trim().toLowerCase();
+      if (!newName) return (nameInput.value = oldName);
+      cat.name = newName;
+      cat.id = newName;
+      state.transactions.forEach((t) => {
+        if (t.type === 'expense' && t.category === oldName) t.category = newName;
+      });
+      saveState(state);
+      renderAll();
+      showToast('Categoria aggiornata');
+    });
+
+    trackSelect.addEventListener('change', () => {
+      cat.tracking = trackSelect.value;
+      if (cat.tracking === 'budget' && (cat.budget == null || cat.budget === 0)) {
+        cat.budget = 100;
+      }
+      saveState(state);
+      renderAll();
+    });
+
+    budgetInput.addEventListener('change', () => {
+      cat.budget = budgetInput.value === '' ? 0 : parseFloat(budgetInput.value);
+      saveState(state);
+      renderBudgetAndMonitoring();
+      showToast('Budget aggiornato');
+    });
+
+    noteInput.addEventListener('change', () => {
+      cat.note = noteInput.value.trim();
+      saveState(state);
+      renderBudgetAndMonitoring();
+    });
+
+    card.querySelector('.js-cat-del').addEventListener('click', () => {
+      if (!confirm(`Eliminare la categoria "${cat.name}"?`)) return;
+      state.categories.splice(idx, 1);
+      saveState(state);
+      renderAll();
+      showToast('Categoria eliminata');
+    });
+
+    container.appendChild(card);
+  });
+}
+
+// Modal: Add / Edit Transaction + OCR
+function openTxModal(type = 'expense', txToEdit = null, triggerScan = false) {
+  modalType = type;
+  suggestedCatName = null;
+  $('txEditId').value = txToEdit ? txToEdit.id : '';
+  $('txModalTitle').textContent = txToEdit ? 'Modifica Movimento' : 'Nuovo Movimento';
+
+  // Reset OCR preview
+  $('ocrPreviewArea').classList.add('hidden');
+  $('ocrSuggestionBanner').classList.add('hidden');
+  $('ocrProgressFill').style.width = '0%';
+  $('receiptFileInput').value = '';
+  $('catSuggestionPill').classList.add('hidden');
+
+  if (txToEdit) {
+    $('txAmount').value = txToEdit.amount;
+    $('txDate').value = txToEdit.date;
+    $('txDescription').value = txToEdit.description;
+    setToggleValue('txSplitToggle', txToEdit.split || 'NO');
+    setToggleValue('txReimbursedToggle', txToEdit.reimbursed || '/');
+  } else {
+    $('txAmount').value = '';
+    const today = new Date();
+    const mStr = String(selectedMonth + 1).padStart(2, '0');
+    const dStr = String(today.getDate()).padStart(2, '0');
+    $('txDate').value = `${selectedYear}-${mStr}-${dStr}`;
+    $('txDescription').value = '';
+    setToggleValue('txSplitToggle', 'NO');
+    setToggleValue('txReimbursedToggle', '/');
+  }
+
+  updateModalTypeUI(txToEdit ? txToEdit.category : null);
+  $('txModal').classList.remove('hidden');
+
+  if (triggerScan) {
+    setTimeout(() => $('receiptFileInput').click(), 100);
+  }
+}
+
+function closeTxModal() {
+  $('txModal').classList.add('hidden');
+}
+
+function updateModalTypeUI(selectedCat = null) {
+  $$('#modalTypeSwitch .seg-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.type === modalType);
+  });
+
+  const isExpense = modalType === 'expense';
+  $('ocrBox').classList.toggle('hidden', !isExpense);
+  $('txSplitGroup').classList.toggle('hidden', !isExpense);
+
+  const cats = isExpense
+    ? state.categories.map((c) => c.name)
+    : modalType === 'income'
+    ? INCOME_CATEGORIES
+    : INVESTMENT_CATEGORIES;
+
+  const sel = $('txCategorySelect');
+  sel.innerHTML = '';
+  cats.forEach((c) => sel.add(new Option(c, c)));
+
+  const currentVal = selectedCat && cats.includes(selectedCat) ? selectedCat : cats[0];
+  sel.value = currentVal;
+  renderCategoryChips(cats, currentVal);
+}
+
+function renderCategoryChips(cats, activeCat) {
+  const wrap = $('txCategoryChips');
+  wrap.innerHTML = '';
+
+  // Put suggested category first if present
+  const ordered = [...cats];
+  if (suggestedCatName && ordered.includes(suggestedCatName)) {
+    ordered.splice(ordered.indexOf(suggestedCatName), 1);
+    ordered.unshift(suggestedCatName);
+  }
+
+  ordered.forEach((cat) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cat-chip';
+    if (cat === activeCat) btn.classList.add('active');
+    if (cat === suggestedCatName) btn.classList.add('suggested');
+    btn.textContent = cat === suggestedCatName ? `✨ ${cat}` : cat;
+    btn.addEventListener('click', () => {
+      $('txCategorySelect').value = cat;
+      renderCategoryChips(cats, cat);
+    });
+    wrap.appendChild(btn);
+  });
+}
+
+function setToggleValue(groupId, val) {
+  const group = $(groupId);
+  group.dataset.value = val;
+  group.querySelectorAll('.toggle-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.val === val);
+  });
+}
+
+function initModalEvents() {
+  $('btnOpenAddModal').addEventListener('click', () => openTxModal('expense'));
+  $('btnQuickScan').addEventListener('click', () => openTxModal('expense', null, true));
+  $('btnMobAdd').addEventListener('click', () => openTxModal('expense'));
+  $('btnAddForMonth').addEventListener('click', () => openTxModal('expense'));
+  $('btnTxAdd').addEventListener('click', () => openTxModal(activeTxType));
+  $('btnTxScan').addEventListener('click', () => openTxModal('expense', null, true));
+
+  $('btnCloseTxModal').addEventListener('click', closeTxModal);
+  $('btnCancelTx').addEventListener('click', closeTxModal);
+  $('txModal').addEventListener('click', (e) => {
+    if (e.target === $('txModal')) closeTxModal();
+  });
+
+  $$('#modalTypeSwitch .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      modalType = btn.dataset.type;
+      suggestedCatName = null;
+      updateModalTypeUI();
+    });
+  });
+
+  $('txCategorySelect').addEventListener('change', (e) => {
+    const cats = Array.from(e.target.options).map((o) => o.value);
+    renderCategoryChips(cats, e.target.value);
+  });
+
+  ['txSplitToggle', 'txReimbursedToggle'].forEach((id) => {
+    $(id).querySelectorAll('.toggle-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setToggleValue(id, btn.dataset.val));
+    });
+  });
+
+  // Live category suggestion as user types description
+  $('txDescription').addEventListener('input', (e) => {
+    if (modalType !== 'expense') return;
+    const suggestion = suggestCategory(e.target.value, state.categories, state.transactions);
+    const pill = $('catSuggestionPill');
+    if (suggestion) {
+      suggestedCatName = suggestion;
+      pill.textContent = `Suggerita: ${suggestion}`;
+      pill.classList.remove('hidden');
+      $('txCategorySelect').value = suggestion;
+      renderCategoryChips(state.categories.map((c) => c.name), suggestion);
+    } else {
+      suggestedCatName = null;
+      pill.classList.add('hidden');
+    }
+  });
+
+  // Receipt / Screenshot OCR Upload
+  $('receiptFileInput').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const previewArea = $('ocrPreviewArea');
+    const previewImg = $('ocrPreviewImg');
+    const statusText = $('ocrStatusText');
+    const progressFill = $('ocrProgressFill');
+    const banner = $('ocrSuggestionBanner');
+
+    previewImg.src = URL.createObjectURL(file);
+    previewArea.classList.remove('hidden');
+    banner.classList.add('hidden');
+    statusText.textContent = 'Lettura scontrino / screenshot in corso...';
+    progressFill.style.width = '10%';
+
+    try {
+      const parsed = await runReceiptOCR(file, (pct) => {
+        progressFill.style.width = `${Math.max(10, pct)}%`;
+        statusText.textContent = `Analisi testo: ${pct}%`;
+      });
+
+      progressFill.style.width = '100%';
+      statusText.textContent = 'Analisi completata!';
+
+      if (parsed.amount != null) $('txAmount').value = parsed.amount.toFixed(2);
+      if (parsed.date) $('txDate').value = parsed.date;
+      if (parsed.description && !$('txDescription').value) {
+        $('txDescription').value = parsed.description;
+      }
+
+      const fullText = `${parsed.description || ''} ${parsed.rawText || ''}`;
+      const suggestion = suggestCategory(fullText, state.categories, state.transactions);
+      if (suggestion) {
+        suggestedCatName = suggestion;
+        $('txCategorySelect').value = suggestion;
+        renderCategoryChips(state.categories.map((c) => c.name), suggestion);
+        $('catSuggestionPill').textContent = `Suggerita: ${suggestion}`;
+        $('catSuggestionPill').classList.remove('hidden');
+        banner.textContent = `✨ Categoria suggerita: ${suggestion}`;
+        banner.classList.remove('hidden');
+      } else {
+        banner.textContent = 'Testo letto! Controlla i campi qui sotto.';
+        banner.classList.remove('hidden');
+      }
+    } catch (err) {
+      statusText.textContent = 'Impossibile leggere automaticamente l\'immagine. Inserisci i campi manualmente.';
+      console.warn(err);
+    }
+  });
+
+  // Save Transaction
+  $('txForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const editId = $('txEditId').value ? parseInt($('txEditId').value, 10) : null;
+    const amount = parseFloat($('txAmount').value);
+    const date = $('txDate').value;
+    const description = $('txDescription').value.trim();
+    const category = $('txCategorySelect').value;
+    const split = $('txSplitToggle').dataset.value || 'NO';
+    const reimbursed = $('txReimbursedToggle').dataset.value || '/';
+
+    if (!description || Number.isNaN(amount) || amount <= 0 || !date) return;
+
+    if (editId) {
+      const idx = state.transactions.findIndex((t) => t.id === editId);
+      if (idx !== -1) {
+        state.transactions[idx] = {
+          ...state.transactions[idx],
+          type: modalType,
+          description,
+          amount,
+          date,
+          category,
+          split: modalType === 'expense' ? split : 'NO',
+          reimbursed: modalType === 'expense' ? reimbursed : '/'
+        };
+      }
+      showToast('Movimento aggiornato');
+    } else {
+      const nextId = state.transactions.reduce((max, t) => Math.max(max, t.id || 0), 0) + 1;
+      state.transactions.push({
+        id: nextId,
+        type: modalType,
+        description,
+        amount,
+        date,
+        category,
+        split: modalType === 'expense' ? split : 'NO',
+        reimbursed: modalType === 'expense' ? reimbursed : '/'
+      });
+      showToast('Movimento salvato');
+    }
+
+    // Sync selected month/year to newly added item if in same year
+    const y = parseInt(date.slice(0, 4), 10);
+    if (y === selectedYear) {
+      selectedMonth = getMonthIndex(date);
+      $('dashMonthSelect').value = selectedMonth;
+    }
+
+    saveState(state);
+    syncPushBackground();
+    closeTxModal();
+    renderAll();
+  });
+}
+
+// Filters, Categories Form & Backup Settings
+function initOtherEvents() {
+  $$('.tx-tab').forEach((tab) => {
+    tab.addEventListener('click', () => {
+      activeTxType = tab.dataset.txType;
+      renderTransactionsView();
+    });
+  });
+
+  ['txSearch', 'txMonthFilter', 'txCategoryFilter', 'txSplitFilter'].forEach((id) => {
+    $(id).addEventListener('input', renderTransactionsView);
+    $(id).addEventListener('change', renderTransactionsView);
+  });
+
+  // New Category Form
+  $('catTrackingSelect').addEventListener('change', (e) => {
+    $('newCatBudgetRow').style.display = e.target.value === 'budget' ? 'flex' : 'none';
+  });
+
+  $('newCategoryForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('catNameInput').value.trim().toLowerCase();
+    const tracking = $('catTrackingSelect').value;
+    const budgetVal = $('catBudgetInput').value;
+    const note = $('catNoteInput').value.trim();
+
+    if (!name) return;
+    if (state.categories.some((c) => c.name === name)) {
+      showToast('Questa categoria esiste già');
+      return;
+    }
+
+    state.categories.push({
+      id: name,
+      name,
+      tracking,
+      budget: tracking === 'budget' ? (parseFloat(budgetVal) || 0) : null,
+      note
+    });
+    saveState(state);
+    $('newCategoryForm').reset();
+    $('newCatBudgetRow').style.display = 'none';
+    renderAll();
+    showToast(`Categoria "${name}" aggiunta`);
+  });
+
+  // Backup & Export
+  $('btnExportJson').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `bilancio_backup_${new Date().toISOString().slice(0, 10)}.json`);
+  });
+
+  $('inputImportJson').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed.transactions) || !Array.isArray(parsed.categories)) {
+        throw new Error('Formato non valido');
+      }
+      state = parsed;
+      saveState(state);
+      renderAll();
+      showToast('Backup importato con successo');
+    } catch {
+      showToast('Errore: file JSON non valido');
+    }
+    e.target.value = '';
+  });
+
+  $('btnExportCsv').addEventListener('click', () => {
+    const header = ['ID', 'TIPO', 'DESCRIZIONE', 'AMMONTARE', 'DATA', 'CATEGORIA', 'DA DIVIDERE', 'RIMBORSATO', 'MESE'];
+    const rows = state.transactions.map((t) => [
+      t.id,
+      t.type,
+      `"${(t.description || '').replace(/"/g, '""')}"`,
+      String(t.amount).replace('.', ','),
+      formatDateIT(t.date),
+      `"${t.category || ''}"`,
+      t.split || 'NO',
+      t.reimbursed || '/',
+      getMonthIndex(t.date) + 1
+    ]);
+    const csv = '\uFEFF' + [header.join(';'), ...rows.map((r) => r.join(';'))].join('\n');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `bilancio_${selectedYear}.csv`);
+  });
+
+  $('btnLoadDemo').addEventListener('click', () => {
+    if (!confirm('Ripristinare i dati demo 2026? I dati attuali verranno sostituiti.')) return;
+    state = {
+      categories: structuredClone(DEFAULT_EXPENSE_CATEGORIES),
+      transactions: createDemoTransactions()
+    };
+    saveState(state);
+    renderAll();
+    showToast('Dati demo 2026 ripristinati');
+  });
+
+  $('btnClearAll').addEventListener('click', () => {
+    if (!confirm('Svuotare tutti i movimenti? Le categorie personalizzate verranno mantenute.')) return;
+    state.transactions = [];
+    saveState(state);
+    renderAll();
+    showToast('Tutti i movimenti eliminati');
+  });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function updateSyncBadge(status, label) {
+  const pill = $('syncStatusPill');
+  if (!pill) return;
+  pill.textContent = label;
+  if (status === 'ok') {
+    pill.style.background = 'rgba(22, 163, 74, 0.25)';
+    pill.style.color = '#86efac';
+  } else if (status === 'err') {
+    pill.style.background = 'rgba(220, 38, 38, 0.25)';
+    pill.style.color = '#fca5a5';
+  } else {
+    pill.style.background = 'rgba(255, 255, 255, 0.1)';
+    pill.style.color = '#cbd5e1';
+  }
+}
+
+async function syncPushBackground() {
+  if (!isSyncConfigured()) return;
+  try {
+    updateSyncBadge('syncing', '☁️ Sync...');
+    await pushToSupabase(state);
+    updateSyncBadge('ok', '☁️ Sincronizzato');
+  } catch (err) {
+    console.warn(err);
+    updateSyncBadge('err', '⚠️ Errore Sync');
+  }
+}
+
+async function initCloudSync() {
+  const cfg = loadSyncConfig();
+  $('syncUrl').value = cfg.url || '';
+  $('syncAnonKey').value = cfg.anonKey || '';
+  $('syncProfileId').value = cfg.profileId || 'principale';
+
+  $('btnCopySql').addEventListener('click', async () => {
+    await navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
+    showToast('SQL copiato negli appunti!');
+  });
+
+  $('syncForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const newCfg = {
+      url: $('syncUrl').value.trim(),
+      anonKey: $('syncAnonKey').value.trim(),
+      profileId: $('syncProfileId').value.trim() || 'principale'
+    };
+    saveSyncConfig(newCfg);
+    if (!isSyncConfigured(newCfg)) {
+      updateSyncBadge('local', '💾 Locale');
+      $('syncFeedback').textContent = 'Configurazione rimossa. Modalità locale attiva.';
+      return;
+    }
+
+    $('syncFeedback').textContent = 'Connessione in corso...';
+    try {
+      const remote = await pullFromSupabase(newCfg);
+      if (remote && remote.data && Array.isArray(remote.data.transactions)) {
+        state = remote.data;
+        saveState(state);
+        renderAll();
+        $('syncFeedback').textContent = 'Dati scaricati e sincronizzati con Supabase!';
+      } else {
+        await pushToSupabase(state, newCfg);
+        $('syncFeedback').textContent = 'Dati locali caricati su Supabase!';
+      }
+      updateSyncBadge('ok', '☁️ Sincronizzato');
+      showToast('Cloud Sync attivo!');
+    } catch (err) {
+      updateSyncBadge('err', '⚠️ Errore Sync');
+      $('syncFeedback').textContent = `Errore connessione: ${err.message}. Verifica URL, Key e che la tabella SQL esista.`;
+    }
+  });
+
+  if (isSyncConfigured(cfg)) {
+    try {
+      updateSyncBadge('syncing', '☁️ Sync...');
+      const remote = await pullFromSupabase(cfg);
+      if (remote && remote.data && Array.isArray(remote.data.transactions)) {
+        state = remote.data;
+        saveState(state);
+        renderAll();
+      }
+      updateSyncBadge('ok', '☁️ Sincronizzato');
+    } catch (err) {
+      console.warn(err);
+      updateSyncBadge('err', '⚠️ Offline');
+    }
+  }
+}
+
+function renderAll() {
+  renderDashboardLeft();
+  renderBilancioTable();
+  renderBudgetAndMonitoring();
+  if (activeView === 'transactions') renderTransactionsView();
+  if (activeView === 'categories') renderCategoriesView();
+}
+
+// Init
+initNavigation();
+initModalEvents();
+initOtherEvents();
+initCloudSync();
+renderAll();
