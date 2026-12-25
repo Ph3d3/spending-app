@@ -15,6 +15,9 @@ import {
   SUPABASE_SETUP_SQL,
   loadSyncConfig,
   saveSyncConfig,
+  loadAuthSession,
+  signInWithEmail,
+  signOut,
   isSyncConfigured,
   pullFromSupabase,
   pushToSupabase
@@ -1030,50 +1033,73 @@ async function syncPushBackground() {
 
 async function initCloudSync() {
   const cfg = loadSyncConfig();
+  const session = loadAuthSession();
   $('syncUrl').value = cfg.url || '';
   $('syncAnonKey').value = cfg.anonKey || '';
-  $('syncProfileId').value = cfg.profileId || 'principale';
+  if (session?.user?.email) {
+    $('syncEmail').value = session.user.email;
+    $('btnSignOut').classList.remove('hidden');
+    $('syncFeedback').textContent = `Autenticato come ${session.user.email}`;
+  }
 
   $('btnCopySql').addEventListener('click', async () => {
     await navigator.clipboard.writeText(SUPABASE_SETUP_SQL);
-    showToast('SQL copiato negli appunti!');
+    showToast('SQL privato copiato negli appunti!');
+  });
+
+  $('btnSignOut').addEventListener('click', () => {
+    signOut();
+    $('btnSignOut').classList.add('hidden');
+    $('syncPassword').value = '';
+    updateSyncBadge('local', '🔒 Disconnesso');
+    $('syncFeedback').textContent = 'Disconnesso. Inserisci email e password per sincronizzare.';
+    showToast('Disconnesso');
   });
 
   $('syncForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const newCfg = {
       url: $('syncUrl').value.trim(),
-      anonKey: $('syncAnonKey').value.trim(),
-      profileId: $('syncProfileId').value.trim() || 'principale'
+      anonKey: $('syncAnonKey').value.trim()
     };
+    const email = $('syncEmail').value.trim();
+    const password = $('syncPassword').value;
     saveSyncConfig(newCfg);
+
     if (!isSyncConfigured(newCfg)) {
       updateSyncBadge('local', '💾 Locale');
-      $('syncFeedback').textContent = 'Configurazione rimossa. Modalità locale attiva.';
+      $('syncFeedback').textContent = 'Inserisci Project URL e Anon Key.';
       return;
     }
 
-    $('syncFeedback').textContent = 'Connessione in corso...';
+    $('syncFeedback').textContent = 'Accesso e sincronizzazione in corso...';
     try {
+      if (email && password) {
+        const s = await signInWithEmail(email, password, newCfg);
+        $('btnSignOut').classList.remove('hidden');
+        $('syncPassword').value = '';
+        $('syncFeedback').textContent = `Autenticato come ${s.user?.email || email}. Sincronizzazione...`;
+      }
+
       const remote = await pullFromSupabase(newCfg);
       if (remote && remote.data && Array.isArray(remote.data.transactions)) {
         state = remote.data;
         saveState(state);
         renderAll();
-        $('syncFeedback').textContent = 'Dati scaricati e sincronizzati con Supabase!';
+        $('syncFeedback').textContent = 'Dati privati scaricati e sincronizzati!';
       } else {
         await pushToSupabase(state, newCfg);
-        $('syncFeedback').textContent = 'Dati locali caricati su Supabase!';
+        $('syncFeedback').textContent = 'Dati locali salvati nel tuo spazio privato!';
       }
-      updateSyncBadge('ok', '☁️ Sincronizzato');
-      showToast('Cloud Sync attivo!');
+      updateSyncBadge('ok', '🔒 Sincronizzato');
+      showToast('Accesso effettuato e sincronizzato!');
     } catch (err) {
       updateSyncBadge('err', '⚠️ Errore Sync');
-      $('syncFeedback').textContent = `Errore connessione: ${err.message}. Verifica URL, Key e che la tabella SQL esista.`;
+      $('syncFeedback').textContent = `Errore: ${err.message}`;
     }
   });
 
-  if (isSyncConfigured(cfg)) {
+  if (isSyncConfigured(cfg) && loadAuthSession()) {
     try {
       updateSyncBadge('syncing', '☁️ Sync...');
       const remote = await pullFromSupabase(cfg);
@@ -1082,10 +1108,10 @@ async function initCloudSync() {
         saveState(state);
         renderAll();
       }
-      updateSyncBadge('ok', '☁️ Sincronizzato');
+      updateSyncBadge('ok', '🔒 Sincronizzato');
     } catch (err) {
       console.warn(err);
-      updateSyncBadge('err', '⚠️ Offline');
+      updateSyncBadge('err', '🔒 Accedi');
     }
   }
 }

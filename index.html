@@ -306,24 +306,31 @@
       <section id="view-settings" class="view">
         <div class="settings-grid">
           <div class="card">
-            <h2>☁️ Sincronizzazione Cloud (Supabase)</h2>
-            <p class="muted-hint">Collega un database gratuito Supabase per sincronizzare automaticamente spese ed entrate tra PC e Smartphone.</p>
+            <h2>🔒 Accesso Privato &amp; Cloud Sync (Supabase)</h2>
+            <p class="muted-hint">Solo il tuo account Supabase può leggere e salvare i tuoi dati tra PC e Smartphone.</p>
             <form id="syncForm" class="tx-form">
               <div class="form-group">
                 <label for="syncUrl">Supabase Project URL</label>
                 <input type="url" id="syncUrl" class="input" placeholder="https://xxxx.supabase.co" />
               </div>
               <div class="form-group">
-                <label for="syncAnonKey">Supabase Anon Key</label>
-                <input type="password" id="syncAnonKey" class="input" placeholder="eyJhbGciOi..." />
+                <label for="syncAnonKey">Supabase Anon / Publishable Key</label>
+                <input type="password" id="syncAnonKey" class="input" placeholder="sb_publishable_... o eyJ..." />
               </div>
-              <div class="form-group">
-                <label for="syncProfileId">ID Profilo (usa lo stesso su PC e Mobile)</label>
-                <input type="text" id="syncProfileId" class="input" value="principale" />
+              <div class="form-row">
+                <div class="form-group flex-1">
+                  <label for="syncEmail">Email Account</label>
+                  <input type="email" id="syncEmail" class="input" placeholder="tua@email.com" />
+                </div>
+                <div class="form-group flex-1">
+                  <label for="syncPassword">Password</label>
+                  <input type="password" id="syncPassword" class="input" placeholder="••••••••" />
+                </div>
               </div>
               <div class="settings-actions">
-                <button type="submit" class="btn btn-primary">☁️ Salva &amp; Sincronizza</button>
-                <button type="button" id="btnCopySql" class="btn btn-outline-primary">📋 Copia SQL Tabella</button>
+                <button type="submit" class="btn btn-primary">🔐 Accedi &amp; Sincronizza</button>
+                <button type="button" id="btnSignOut" class="btn btn-secondary hidden">Esci</button>
+                <button type="button" id="btnCopySql" class="btn btn-outline-primary">📋 Copia SQL Privato</button>
               </div>
               <div id="syncFeedback" class="muted-hint"></div>
             </form>
