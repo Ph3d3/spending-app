@@ -38,11 +38,6 @@
 
       <div class="topbar-actions">
         <span id="syncStatusPill" class="badge badge-neutral hide-mobile" style="background:rgba(255,255,255,0.1);color:#cbd5e1;border-color:rgba(255,255,255,0.15);" title="Stato sincronizzazione">💾 Locale</span>
-        <select id="yearSelect" class="year-select" aria-label="Seleziona anno">
-          <option value="2025">2025</option>
-          <option value="2026" selected>2026</option>
-          <option value="2027">2027</option>
-        </select>
         <button id="btnQuickScan" class="btn btn-outline-primary hide-mobile" title="Inserisci da foto scontrino o screenshot">
           <span>📸</span> Scontrino
         </button>
@@ -83,9 +78,15 @@
           <!-- LEFT COLUMN: Month Selector + Monthly Expenses List -->
           <aside class="dash-col dash-left" data-dash-panel="left">
             <div class="card">
-              <div class="card-header">
+              <div class="card-header month-year-header">
                 <label for="dashMonthSelect" class="sr-only">Seleziona mese</label>
                 <select id="dashMonthSelect" class="month-select"></select>
+                <label for="yearSelect" class="sr-only">Seleziona anno</label>
+                <select id="yearSelect" class="year-select-inline" aria-label="Seleziona anno">
+                  <option value="2025">2025</option>
+                  <option value="2026" selected>2026</option>
+                  <option value="2027">2027</option>
+                </select>
                 <button id="btnAddForMonth" class="btn-icon-sm" title="Aggiungi spesa in questo mese">＋</button>
               </div>
 
@@ -346,6 +347,10 @@
                 <input type="file" id="inputImportJson" accept=".json,application/json" hidden />
               </label>
               <button id="btnExportCsv" class="btn btn-secondary">📊 Esporta CSV (Excel)</button>
+              <label class="btn btn-outline-primary file-btn">
+                📥 Importa CSV (Excel)
+                <input type="file" id="inputImportCsv" accept=".csv,text/csv" hidden />
+              </label>
             </div>
           </div>
 
@@ -462,9 +467,10 @@
             <div class="form-group flex-1" id="txReimbursedGroup">
               <label>Rimborsato?</label>
               <div class="toggle-pair" id="txReimbursedToggle">
-                <button type="button" class="toggle-btn active" data-val="/">/</button>
+                <button type="button" class="toggle-btn active" data-val="NO">NO</button>
                 <button type="button" class="toggle-btn" data-val="SI">SI</button>
               </div>
+              <div id="txReimbursedAuto" class="reimbursed-auto-box hidden">— (Non da dividere)</div>
             </div>
           </div>
 

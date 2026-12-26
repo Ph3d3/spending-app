@@ -480,6 +480,14 @@ function renderTransactionsView() {
 
   filtered.forEach((tx, idx) => {
     const mNum = getMonthIndex(tx.date) + 1;
+    const isSplit = tx.split === 'SI';
+    const isReimb = isSplit && tx.reimbursed === 'SI';
+
+    const splitBtnHtml = `<button type="button" class="inline-pill-btn js-toggle-split ${isSplit ? 'pill-si' : 'pill-no'}" title="Clicca per cambiare Da dividere">${isSplit ? 'SI' : 'NO'}</button>`;
+    const reimbHtml = isSplit
+      ? `<button type="button" class="inline-pill-btn js-toggle-reimb ${isReimb ? 'pill-reimb-si' : 'pill-reimb-no'}" title="Clicca per cambiare Rimborsato">${isReimb ? 'SI' : 'NO'}</button>`
+      : `<span class="pill-dash" title="Non da dividere">—</span>`;
+
     // Desktop row
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -488,14 +496,18 @@ function renderTransactionsView() {
       <td class="num" style="font-weight:700">${formatEUR(tx.amount)}</td>
       <td>${formatDateIT(tx.date)}</td>
       <td><span class="cat-badge">${escapeHtml(tx.category || '-')}</span></td>
-      <td>${tx.split === 'SI' ? '<span class="pill-si">SI</span>' : 'NO'}</td>
-      <td>${tx.reimbursed === 'SI' ? '<span class="pill-si pill-reimb">SI</span>' : '/'}</td>
+      <td>${tx.type === 'expense' ? splitBtnHtml : '<span class="pill-dash">—</span>'}</td>
+      <td>${tx.type === 'expense' ? reimbHtml : '<span class="pill-dash">—</span>'}</td>
       <td class="num">${mNum}</td>
       <td class="num">
         <button class="btn-link js-edit">Modifica</button>
         <button class="btn-link js-del" style="color:var(--expense); margin-left:8px;">Elimina</button>
       </td>
     `;
+    const splitBtn = tr.querySelector('.js-toggle-split');
+    if (splitBtn) splitBtn.addEventListener('click', () => toggleTransactionSplit(tx.id));
+    const reimbBtn = tr.querySelector('.js-toggle-reimb');
+    if (reimbBtn) reimbBtn.addEventListener('click', () => toggleTransactionReimbursed(tx.id));
     tr.querySelector('.js-edit').addEventListener('click', () => openTxModal(tx.type, tx));
     tr.querySelector('.js-del').addEventListener('click', () => deleteTransaction(tx.id));
     tbody.appendChild(tr);
@@ -509,7 +521,8 @@ function renderTransactionsView() {
         <div class="tx-card-mob-meta">
           <span>${formatDateIT(tx.date)}</span>
           <span class="cat-badge">${escapeHtml(tx.category || '-')}</span>
-          ${tx.split === 'SI' ? '<span class="pill-si">Da dividere</span>' : ''}
+          ${tx.type === 'expense' ? splitBtnHtml : ''}
+          ${tx.type === 'expense' && isSplit ? reimbHtml : ''}
         </div>
       </div>
       <div class="tx-card-mob-right">
@@ -520,10 +533,38 @@ function renderTransactionsView() {
         </div>
       </div>
     `;
+    const mobSplitBtn = card.querySelector('.js-toggle-split');
+    if (mobSplitBtn) mobSplitBtn.addEventListener('click', () => toggleTransactionSplit(tx.id));
+    const mobReimbBtn = card.querySelector('.js-toggle-reimb');
+    if (mobReimbBtn) mobReimbBtn.addEventListener('click', () => toggleTransactionReimbursed(tx.id));
     card.querySelector('.js-edit').addEventListener('click', () => openTxModal(tx.type, tx));
     card.querySelector('.js-del').addEventListener('click', () => deleteTransaction(tx.id));
     mobList.appendChild(card);
   });
+}
+
+function toggleTransactionSplit(id) {
+  const tx = state.transactions.find((t) => t.id === id);
+  if (!tx) return;
+  if (tx.split === 'SI') {
+    tx.split = 'NO';
+    tx.reimbursed = '—';
+  } else {
+    tx.split = 'SI';
+    if (tx.reimbursed !== 'SI') tx.reimbursed = 'NO';
+  }
+  saveState(state);
+  syncPushBackground();
+  renderTransactionsView();
+}
+
+function toggleTransactionReimbursed(id) {
+  const tx = state.transactions.find((t) => t.id === id);
+  if (!tx || tx.split !== 'SI') return;
+  tx.reimbursed = tx.reimbursed === 'SI' ? 'NO' : 'SI';
+  saveState(state);
+  syncPushBackground();
+  renderTransactionsView();
 }
 
 function deleteTransaction(id) {
@@ -636,8 +677,9 @@ function openTxModal(type = 'expense', txToEdit = null, triggerScan = false) {
     $('txAmount').value = txToEdit.amount;
     $('txDate').value = txToEdit.date;
     $('txDescription').value = txToEdit.description;
-    setToggleValue('txSplitToggle', txToEdit.split || 'NO');
-    setToggleValue('txReimbursedToggle', txToEdit.reimbursed || '/');
+    const sp = txToEdit.split === 'SI' ? 'SI' : 'NO';
+    setToggleValue('txSplitToggle', sp);
+    setToggleValue('txReimbursedToggle', sp === 'SI' && txToEdit.reimbursed === 'SI' ? 'SI' : 'NO');
   } else {
     $('txAmount').value = '';
     const today = new Date();
@@ -646,8 +688,9 @@ function openTxModal(type = 'expense', txToEdit = null, triggerScan = false) {
     $('txDate').value = `${selectedYear}-${mStr}-${dStr}`;
     $('txDescription').value = '';
     setToggleValue('txSplitToggle', 'NO');
-    setToggleValue('txReimbursedToggle', '/');
+    setToggleValue('txReimbursedToggle', 'NO');
   }
+  syncSplitReimbursedUI();
 
   updateModalTypeUI(txToEdit ? txToEdit.category : null);
   $('txModal').classList.remove('hidden');
@@ -719,6 +762,12 @@ function setToggleValue(groupId, val) {
   });
 }
 
+function syncSplitReimbursedUI() {
+  const isSplit = $('txSplitToggle').dataset.value === 'SI';
+  $('txReimbursedToggle').classList.toggle('hidden', !isSplit);
+  $('txReimbursedAuto').classList.toggle('hidden', isSplit);
+}
+
 function initModalEvents() {
   $('btnOpenAddModal').addEventListener('click', () => openTxModal('expense'));
   $('btnQuickScan').addEventListener('click', () => openTxModal('expense', null, true));
@@ -746,10 +795,14 @@ function initModalEvents() {
     renderCategoryChips(cats, e.target.value);
   });
 
-  ['txSplitToggle', 'txReimbursedToggle'].forEach((id) => {
-    $(id).querySelectorAll('.toggle-btn').forEach((btn) => {
-      btn.addEventListener('click', () => setToggleValue(id, btn.dataset.val));
+  $('txSplitToggle').querySelectorAll('.toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setToggleValue('txSplitToggle', btn.dataset.val);
+      syncSplitReimbursedUI();
     });
+  });
+  $('txReimbursedToggle').querySelectorAll('.toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => setToggleValue('txReimbursedToggle', btn.dataset.val));
   });
 
   // Live category suggestion as user types description
@@ -829,8 +882,8 @@ function initModalEvents() {
     const date = $('txDate').value;
     const description = $('txDescription').value.trim();
     const category = $('txCategorySelect').value;
-    const split = $('txSplitToggle').dataset.value || 'NO';
-    const reimbursed = $('txReimbursedToggle').dataset.value || '/';
+    const split = $('txSplitToggle').dataset.value === 'SI' ? 'SI' : 'NO';
+    const reimbursed = split === 'SI' ? ($('txReimbursedToggle').dataset.value === 'SI' ? 'SI' : 'NO') : '—';
 
     if (!description || Number.isNaN(amount) || amount <= 0 || !date) return;
 
@@ -941,10 +994,52 @@ function initOtherEvents() {
       }
       state = parsed;
       saveState(state);
+      syncPushBackground();
       renderAll();
       showToast('Backup importato con successo');
     } catch {
       showToast('Errore: file JSON non valido');
+    }
+    e.target.value = '';
+  });
+
+  $('inputImportCsv').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseExcelCsv(text);
+      if (imported.length === 0) {
+        showToast('Nessuna riga valida trovata nel CSV');
+        e.target.value = '';
+        return;
+      }
+
+      const replace = confirm(
+        `Trovati ${imported.length} movimenti nel CSV.\n\nOK = SOSTITUISCI i movimenti attuali\nAnnulla = AGGIUNGI in coda a quelli esistenti`
+      );
+
+      let nextId = replace ? 1 : state.transactions.reduce((max, t) => Math.max(max, t.id || 0), 0) + 1;
+      const normalized = imported.map((item) => ({ ...item, id: nextId++ }));
+
+      // Add any missing expense categories found in CSV
+      normalized.forEach((tx) => {
+        if (tx.type === 'expense' && tx.category) {
+          const exists = state.categories.some((c) => c.name.toLowerCase() === tx.category.toLowerCase());
+          if (!exists) {
+            state.categories.push({ id: tx.category, name: tx.category, tracking: 'none', budget: null, note: '' });
+          }
+        }
+      });
+
+      state.transactions = replace ? normalized : [...state.transactions, ...normalized];
+      saveState(state);
+      syncPushBackground();
+      renderAll();
+      showToast(`Importati ${normalized.length} movimenti dal CSV!`);
+    } catch (err) {
+      console.error(err);
+      showToast('Errore durante la lettura del CSV');
     }
     e.target.value = '';
   });
@@ -973,6 +1068,7 @@ function initOtherEvents() {
       transactions: createDemoTransactions()
     };
     saveState(state);
+    syncPushBackground();
     renderAll();
     showToast('Dati demo 2026 ripristinati');
   });
@@ -981,9 +1077,102 @@ function initOtherEvents() {
     if (!confirm('Svuotare tutti i movimenti? Le categorie personalizzate verranno mantenute.')) return;
     state.transactions = [];
     saveState(state);
+    syncPushBackground();
     renderAll();
     showToast('Tutti i movimenti eliminati');
   });
+}
+
+function splitCsvLine(line, delimiter) {
+  const result = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  result.push(cur.trim());
+  return result;
+}
+
+function parseAmountIT(raw) {
+  if (!raw) return NaN;
+  let cleaned = String(raw).replace(/[€\s]/g, '');
+  // Handle Italian 1.234,56 format vs 1234.56
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if (cleaned.includes(',')) {
+    cleaned = cleaned.replace(',', '.');
+  }
+  return parseFloat(cleaned);
+}
+
+function parseDateFlexible(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if (!m) return null;
+  const d = m[1].padStart(2, '0');
+  const mo = m[2].padStart(2, '0');
+  const y = m[3].length === 2 ? '20' + m[3] : m[3];
+  return `${y}-${mo}-${d}`;
+}
+
+function parseExcelCsv(text) {
+  const cleanText = text.replace(/^\uFEFF/, '');
+  const lines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return [];
+
+  const firstLine = lines[0];
+  const delimiter = (firstLine.match(/;/g) || []).length >= (firstLine.match(/,/g) || []).length ? ';' : ',';
+  const headers = splitCsvLine(firstLine, delimiter).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+
+  const findCol = (candidates) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
+  const idxDesc = findCol(['descrizione', 'spesa', 'nome', 'description']);
+  const idxAmt = findCol(['ammontare', 'importo', 'totale', 'amount']);
+  const idxDate = findCol(['data', 'date']);
+  const idxCat = findCol(['categoria', 'category']);
+  const idxType = findCol(['tipo', 'type']);
+  const idxSplit = findCol(['dividere', 'split']);
+  const idxReimb = findCol(['rimborsato', 'reimbursed']);
+
+  const items = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitCsvLine(lines[i], delimiter);
+    const description = idxDesc >= 0 ? cols[idxDesc] : cols[1] || cols[0];
+    const amount = parseAmountIT(idxAmt >= 0 ? cols[idxAmt] : cols[2]);
+    const date = parseDateFlexible(idxDate >= 0 ? cols[idxDate] : cols[3]);
+    if (!description || Number.isNaN(amount) || amount <= 0 || !date) continue;
+
+    let type = 'expense';
+    if (idxType >= 0 && cols[idxType]) {
+      const t = cols[idxType].toLowerCase();
+      if (t.includes('incom') || t.includes('entrat')) type = 'income';
+      else if (t.includes('invest')) type = 'investment';
+    }
+
+    const category = (idxCat >= 0 ? cols[idxCat] : '').trim().toLowerCase() || (type === 'expense' ? 'altro' : 'stipendio');
+    const rawSplit = (idxSplit >= 0 ? cols[idxSplit] : 'NO').trim().toUpperCase();
+    const split = rawSplit === 'SI' || rawSplit === 'SÌ' ? 'SI' : 'NO';
+    const rawReimb = (idxReimb >= 0 ? cols[idxReimb] : '').trim().toUpperCase();
+    const reimbursed = split === 'SI' ? (rawReimb === 'SI' || rawReimb === 'SÌ' ? 'SI' : 'NO') : '—';
+
+    items.push({ type, description, amount, date, category, split, reimbursed });
+  }
+  return items;
 }
 
 function downloadBlob(blob, filename) {
@@ -1020,7 +1209,7 @@ function updateSyncBadge(status, label) {
 }
 
 async function syncPushBackground() {
-  if (!isSyncConfigured()) return;
+  if (!isSyncConfigured() || !loadAuthSession()) return;
   try {
     updateSyncBadge('syncing', '☁️ Sync...');
     await pushToSupabase(state);

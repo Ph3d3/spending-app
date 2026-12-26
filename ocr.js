@@ -2,14 +2,16 @@
 
 const CATEGORY_KEYWORDS = {
   'spesa alimentare': [
-    'lidl', 'esselunga', 'coop', 'conad', 'carrefour', 'eurospin', 'md ', 'aldi',
+    'lidl', 'esselunga', 'coop', 'conad', 'carrefour', 'eurospin', 'md', 'aldi',
     'ipertosano', 'iper', 'pam', 'unes', 'bennet', 'famila', 'despar', 'penny',
-    'supermercato', 'alimentari', 'panificio', 'frutta', 'verdura', 'macelleria',
-    'ortofrutta', 'gastronomia', 'latte', 'pane', 'spesa'
+    'supermercato', 'alimentari', 'panificio', 'panetteria', 'frutta', 'verdura',
+    'macelleria', 'ortofrutta', 'gastronomia', 'latticini', 'salumi', 'surgelati',
+    'latte', 'pane', 'spesa', 'detersivo', 'acqua minerale', 'iva 4%'
   ],
   'benzina': [
-    'benzina', 'verde', 'e5', 'e10', 'eni', 'agip', 'q8', 'ip ', 'tamoil',
-    'esso', 'shell', 'total', 'stazione di servizio', 'carburante', 'self'
+    'benzina', 'senza piombo', 'verde', 'e5', 'e10', 'eni', 'agip', 'q8', 'ip',
+    'tamoil', 'esso', 'shell', 'totalerg', 'stazione di servizio', 'carburante',
+    'erogato', 'pompa', '€/lt', 'self service'
   ],
   'diesel': [
     'diesel', 'gasolio', 'b7', 'adblue', 'diesel+'
@@ -17,16 +19,17 @@ const CATEGORY_KEYWORDS = {
   'ristorante': [
     'ristorante', 'pizzeria', 'trattoria', 'osteria', 'sushi', 'pokeria',
     'hamburger', 'mcdonald', 'burger king', 'kfc', 'old wild west', 'cena',
-    'pranzo', 'coperto', 'tavolo', 'menu', 'deliveroo', 'glovo', 'just eat'
+    'pranzo', 'coperto', 'tavolo', 'menu', 'antipasto', 'primo piatto',
+    'secondo piatto', 'deliveroo', 'glovo', 'just eat'
   ],
   'bar': [
-    'bar ', 'caffè', 'caffe', 'caffetteria', 'pasticceria', 'gelateria', 'gelato',
-    'brioche', 'cappuccino', 'espresso', 'aperitivo', 'spritz', 'pub', 'birra'
+    'bar', 'caffè', 'caffe', 'caffetteria', 'pasticceria', 'gelateria', 'gelato',
+    'brioche', 'cornetto', 'cappuccino', 'espresso', 'aperitivo', 'spritz', 'pub', 'birra'
   ],
   'auto': [
     'telepass', 'autostrada', 'pedaggio', 'unipolsai', 'allianz', 'assicurazione',
     'officina', 'meccanico', 'gommista', 'tagliando', 'revisione', 'parcheggio',
-    'sosta', 'ford', 'fiat', 'ricambi', 'autolavaggio', 'bollo'
+    'sosta', 'ford', 'fiat', 'ricambi', 'autolavaggio', 'bollo', 'auto'
   ],
   'tecnologia': [
     'amazon', 'mediaworld', 'unieuro', 'euronics', 'apple', 'samsung', 'logitech',
@@ -39,7 +42,7 @@ const CATEGORY_KEYWORDS = {
   ],
   'scarpe': [
     'cisalfa', 'foot locker', 'scarpe', 'nike', 'adidas', 'puma', 'new balance',
-    'sneakers', 'stivali', 'sandali', 'pittaRosso', 'scarpe&scarpe'
+    'sneakers', 'stivali', 'sandali', 'pittarosso', 'scarpe&scarpe'
   ],
   'sport': [
     'tennis', 'padel', 'palestra', 'virgin', 'mcfit', 'decathlon', 'piscina',
@@ -50,12 +53,14 @@ const CATEGORY_KEYWORDS = {
     'pet', 'guinzaglio', 'antiparassitario', 'toelettatura', 'barboncino', 'bianca'
   ],
   'salute': [
-    'farmacia', 'parafarmacia', 'ticket', 'ospedale', 'visita', 'dentista',
-    'medico', 'analisi', 'tachipirina', 'integratori', 'oculista', 'ottico'
+    'farmacia', 'parafarmacia', 'parafarmaco', 'medicinale', 'ticket', 'ospedale',
+    'visita', 'dentista', 'medico', 'analisi', 'tachipirina', 'integratori',
+    'oculista', 'ottico', 'sanitario'
   ],
   'bollette/tasse': [
     'enel', 'eni plenitude', 'a2a', 'hera', 'iren', 'acea', 'luce', 'gas',
-    'acqua', 'tari', 'f24', 'agenzia delle entrate', 'bolletta', 'tassa', 'fibra', 'tim', 'vodafone', 'iliad', 'fastweb'
+    'acqua', 'tari', 'f24', 'agenzia delle entrate', 'bolletta', 'tassa',
+    'fibra', 'tim', 'vodafone', 'iliad', 'fastweb'
   ],
   'abbonamenti': [
     'netflix', 'spotify', 'disney', 'prime video', 'icloud', 'google one',
@@ -80,35 +85,85 @@ const CATEGORY_KEYWORDS = {
   ]
 };
 
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function levenshtein(a, b) {
+  if (Math.abs(a.length - b.length) > 2) return 99;
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[a.length][b.length];
+}
+
+function matchKeyword(normText, tokens, kw) {
+  // Short keywords (<= 4 chars) require whole-word match to avoid false positives (e.g. "pet" in "spettacolo")
+  if (kw.length <= 4 && !kw.includes(' ')) {
+    const re = new RegExp(`\\b${escapeRegex(kw)}\\b`, 'i');
+    return re.test(normText);
+  }
+  if (normText.includes(kw)) return true;
+
+  // Fuzzy match for longer single-word brands/keywords (tolerates 1 OCR typo)
+  if (!kw.includes(' ') && kw.length >= 6) {
+    for (const t of tokens) {
+      if (Math.abs(t.length - kw.length) <= 1 && levenshtein(t, kw) <= 1) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Suggests the best matching category based on description/OCR text and past user transactions.
  */
 export function suggestCategory(text, categories, pastTransactions = []) {
   if (!text || !categories || categories.length === 0) return null;
+
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const headerText = lines.slice(0, 5).join(' ').toLowerCase();
   const norm = text.toLowerCase();
+  const tokens = norm.split(/[^a-zàèéìòù0-9]+/).filter((w) => w.length >= 3);
+  const headerTokens = headerText.split(/[^a-zàèéìòù0-9]+/).filter((w) => w.length >= 3);
   const catNames = categories.map((c) => c.name);
 
-  // 1. Check exact merchant/word history in user's own past transactions
-  const words = norm.split(/[^a-zàèéìòù0-9]+/).filter((w) => w.length >= 4);
+  // 1. Check user's own past transactions for recurring merchants/words
   const historyScores = {};
+  const longWords = tokens.filter((w) => w.length >= 4);
   for (const tx of pastTransactions) {
     if (tx.type !== 'expense' || !catNames.includes(tx.category)) continue;
     const txDesc = (tx.description || '').toLowerCase();
-    for (const w of words) {
-      if (txDesc.includes(w)) {
+    for (const w of longWords) {
+      if (new RegExp(`\\b${escapeRegex(w)}\\b`, 'i').test(txDesc)) {
         historyScores[tx.category] = (historyScores[tx.category] || 0) + 2;
       }
     }
   }
 
-  // 2. Check built-in keyword rules
+  // 2. Check built-in keyword rules (with higher weight if matched in receipt header)
   const ruleScores = {};
   for (const [cat, keywords] of Object.entries(CATEGORY_KEYWORDS)) {
     if (!catNames.includes(cat)) continue;
     for (const kw of keywords) {
-      if (norm.includes(kw)) {
+      if (matchKeyword(headerText, headerTokens, kw)) {
+        ruleScores[cat] = (ruleScores[cat] || 0) + 5;
+      } else if (matchKeyword(norm, tokens, kw)) {
         ruleScores[cat] = (ruleScores[cat] || 0) + (kw.length > 5 ? 3 : 2);
       }
+    }
+  }
+
+  // 3. Direct match against custom category names
+  for (const cat of catNames) {
+    if (matchKeyword(norm, tokens, cat.toLowerCase())) {
+      ruleScores[cat] = (ruleScores[cat] || 0) + 4;
     }
   }
 
@@ -148,7 +203,6 @@ export function parseReceiptText(rawText) {
   if (totalMatches.length > 0) {
     amount = Math.max(...totalMatches);
   } else {
-    // Fallback: find all decimal currency-like numbers
     const allNums = [];
     const numRegex = /\b(\d{1,4}[.,]\d{2})\b/g;
     let m;

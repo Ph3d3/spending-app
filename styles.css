@@ -294,8 +294,8 @@ body {
 /* Dashboard 3-Column Grid (matches Excel layout) */
 .dashboard-grid {
   display: grid;
-  grid-template-columns: 310px minmax(0, 1fr) 370px;
-  gap: 16px;
+  grid-template-columns: 345px minmax(0, 1fr) 395px;
+  gap: 14px;
   align-items: start;
 }
 
@@ -305,17 +305,33 @@ body {
   gap: 16px;
 }
 
-/* Left Column: Month Selector & Expenses */
+/* Left Column: Month & Year Selector & Expenses */
+.month-year-header {
+  gap: 6px;
+}
+
 .month-select {
   flex: 1;
-  padding: 7px 10px;
+  min-width: 0;
+  padding: 7px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   font-weight: 700;
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   background: var(--surface-2);
   color: var(--text);
   text-transform: uppercase;
+}
+
+.year-select-inline {
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-weight: 700;
+  font-size: 0.86rem;
+  background: var(--surface-2);
+  color: var(--primary);
+  cursor: pointer;
 }
 
 .month-total-box {
@@ -338,6 +354,7 @@ body {
 .month-table-wrap {
   max-height: 640px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 /* Tables */
@@ -372,15 +389,42 @@ th.num, td.num {
   font-variant-numeric: tabular-nums;
 }
 
+.compact-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.compact-table th,
+.compact-table td {
+  padding: 6px 4px;
+  font-size: 0.74rem;
+}
+
+#dashMonthTable th:nth-child(1),
+#dashMonthTable td:nth-child(1) { width: 45%; }
+#dashMonthTable th:nth-child(2),
+#dashMonthTable td:nth-child(2) { width: 27%; }
+#dashMonthTable th:nth-child(3),
+#dashMonthTable td:nth-child(3) { width: 28%; }
+
+.budget-table th:nth-child(1),
+.budget-table td:nth-child(1) { width: 34%; white-space: normal; }
+.budget-table th:nth-child(2),
+.budget-table td:nth-child(2) { width: 21%; }
+.budget-table th:nth-child(3),
+.budget-table td:nth-child(3) { width: 21%; }
+.budget-table th:nth-child(4),
+.budget-table td:nth-child(4) { width: 24%; }
+
 .compact-table tbody tr:hover {
   background: #f8fafc;
   cursor: pointer;
 }
 
 .desc-cell {
-  max-width: 145px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Center Bilancio Table */
@@ -429,15 +473,18 @@ th.num, td.num {
   font-weight: 700;
   color: var(--primary);
   text-transform: uppercase;
-  font-size: 0.76rem;
+  font-size: 0.73rem;
+  word-break: break-word;
 }
 
 .budget-note {
   display: block;
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   color: var(--text-muted);
   font-weight: 400;
   text-transform: none;
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .over-budget {
@@ -555,9 +602,65 @@ th.num, td.num {
   color: #92400e;
 }
 
-.pill-reimb {
+.pill-no {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.pill-reimb-si {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
   background: #dcfce7;
   color: #166534;
+}
+
+.pill-reimb-no {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.pill-dash {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+.inline-pill-btn {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.1s ease, filter 0.15s ease;
+}
+
+.inline-pill-btn:hover {
+  filter: brightness(0.95);
+  transform: scale(1.04);
+}
+
+.reimbursed-auto-box {
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
 }
 
 .cat-badge {
@@ -957,7 +1060,7 @@ th.num, td.num {
 /* Responsive Breakpoints */
 @media (max-width: 1200px) {
   .dashboard-grid {
-    grid-template-columns: 270px minmax(0, 1fr) 320px;
+    grid-template-columns: 300px minmax(0, 1fr) 340px;
   }
 }
 
