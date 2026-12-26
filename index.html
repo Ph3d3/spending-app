@@ -221,6 +221,12 @@
               <option value="SI">Da dividere: SI</option>
               <option value="NO">Da dividere: NO</option>
             </select>
+            <select id="txReimbFilter" class="input">
+              <option value="all">Rimborsato: Tutti</option>
+              <option value="SI">Rimborsato: SI</option>
+              <option value="NO">Rimborsato: NO</option>
+              <option value="—">Rimborsato: —</option>
+            </select>
           </div>
 
           <div class="tx-summary-bar">
@@ -233,14 +239,14 @@
             <table class="tx-table">
               <thead>
                 <tr>
-                  <th>ID</th>
-                  <th>DESCRIZIONE</th>
-                  <th class="num">AMMONTARE</th>
-                  <th>DATA</th>
-                  <th>CATEGORIA</th>
-                  <th>DA DIVIDERE?</th>
-                  <th>RIMBORSATO?</th>
-                  <th class="num">MESE</th>
+                  <th class="sortable" data-sort="id">ID <span class="sort-ind"></span></th>
+                  <th class="sortable" data-sort="description">DESCRIZIONE <span class="sort-ind"></span></th>
+                  <th class="num sortable" data-sort="amount">AMMONTARE <span class="sort-ind"></span></th>
+                  <th class="sortable" data-sort="date">DATA <span class="sort-ind">▼</span></th>
+                  <th class="sortable" data-sort="category">CATEGORIA <span class="sort-ind"></span></th>
+                  <th class="sortable" data-sort="split">DA DIVIDERE? <span class="sort-ind"></span></th>
+                  <th class="sortable" data-sort="reimbursed">RIMBORSATO? <span class="sort-ind"></span></th>
+                  <th class="num sortable" data-sort="month">MESE <span class="sort-ind"></span></th>
                   <th class="num">AZIONI</th>
                 </tr>
               </thead>
@@ -347,10 +353,20 @@
                 <input type="file" id="inputImportJson" accept=".json,application/json" hidden />
               </label>
               <button id="btnExportCsv" class="btn btn-secondary">📊 Esporta CSV (Excel)</button>
-              <label class="btn btn-outline-primary file-btn">
-                📥 Importa CSV (Excel)
-                <input type="file" id="inputImportCsv" accept=".csv,text/csv" hidden />
-              </label>
+            </div>
+            <div class="csv-import-box">
+              <label for="csvImportType" class="muted-hint" style="font-weight:600;">Importa CSV da Excel (aggiorna solo la sezione scelta):</label>
+              <div class="settings-actions" style="margin-top:6px;">
+                <select id="csvImportType" class="input" style="width:auto; min-width:150px;">
+                  <option value="expense">Spese</option>
+                  <option value="income">Entrate</option>
+                  <option value="investment">Investimenti</option>
+                </select>
+                <label class="btn btn-outline-primary file-btn">
+                  📥 Importa CSV
+                  <input type="file" id="inputImportCsv" accept=".csv,text/csv" hidden />
+                </label>
+              </div>
             </div>
           </div>
 

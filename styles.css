@@ -555,9 +555,31 @@ th.num, td.num {
 
 .tx-filters {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1fr;
+  grid-template-columns: 1.8fr 1fr 1fr 1fr 1fr;
   gap: 10px;
   margin-bottom: 12px;
+}
+
+.tx-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.12s ease;
+}
+
+.tx-table th.sortable:hover {
+  filter: brightness(1.2);
+}
+
+.sort-ind {
+  font-size: 0.65rem;
+  opacity: 0.85;
+  margin-left: 3px;
+}
+
+.csv-import-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
 }
 
 .tx-summary-bar {

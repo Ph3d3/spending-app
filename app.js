@@ -28,6 +28,8 @@ let selectedYear = 2026;
 let selectedMonth = 11; // 0-indexed (11 = DICEMBRE)
 let activeView = 'dashboard';
 let activeTxType = 'expense';
+let txSortCol = 'date';
+let txSortDir = 'desc';
 let modalType = 'expense';
 let suggestedCatName = null;
 let chartInstance = null;
@@ -454,6 +456,7 @@ function renderTransactionsView() {
   const monthFilter = $('txMonthFilter').value;
   const catFilter = $('txCategoryFilter').value;
   const splitFilter = $('txSplitFilter').value;
+  const reimbFilter = $('txReimbFilter').value;
 
   const filtered = getYearTransactions(activeTxType)
     .filter((tx) => {
@@ -461,9 +464,33 @@ function renderTransactionsView() {
       if (monthFilter !== 'all' && getMonthIndex(tx.date) !== parseInt(monthFilter, 10)) return false;
       if (catFilter !== 'all' && tx.category !== catFilter) return false;
       if (splitFilter !== 'all' && (tx.split || 'NO') !== splitFilter) return false;
+      if (reimbFilter !== 'all') {
+        const normReimb = tx.split === 'SI' ? (tx.reimbursed === 'SI' ? 'SI' : 'NO') : '—';
+        if (normReimb !== reimbFilter) return false;
+      }
       return true;
     })
-    .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+    .sort((a, b) => {
+      const dir = txSortDir === 'asc' ? 1 : -1;
+      if (txSortCol === 'amount') return (Number(a.amount) - Number(b.amount)) * dir;
+      if (txSortCol === 'id') return ((a.id || 0) - (b.id || 0)) * dir;
+      if (txSortCol === 'month') return (getMonthIndex(a.date) - getMonthIndex(b.date)) * dir;
+      if (txSortCol === 'description') return (a.description || '').localeCompare(b.description || '') * dir;
+      if (txSortCol === 'category') return (a.category || '').localeCompare(b.category || '') * dir;
+      if (txSortCol === 'split') return (a.split || 'NO').localeCompare(b.split || 'NO') * dir;
+      if (txSortCol === 'reimbursed') {
+        const ra = a.split === 'SI' ? (a.reimbursed === 'SI' ? 'SI' : 'NO') : '—';
+        const rb = b.split === 'SI' ? (b.reimbursed === 'SI' ? 'SI' : 'NO') : '—';
+        return ra.localeCompare(rb) * dir;
+      }
+      return ((a.date || '').localeCompare(b.date || '') || (a.id - b.id)) * dir;
+    });
+
+  // Update header sort indicators
+  $$('.tx-table th.sortable').forEach((th) => {
+    const ind = th.querySelector('.sort-ind');
+    if (ind) ind.textContent = th.dataset.sort === txSortCol ? (txSortDir === 'asc' ? '▲' : '▼') : '';
+  });
 
   $('txCount').textContent = filtered.length;
   const sum = filtered.reduce((s, t) => s + Number(t.amount || 0), 0);
@@ -956,9 +983,22 @@ function initOtherEvents() {
     });
   });
 
-  ['txSearch', 'txMonthFilter', 'txCategoryFilter', 'txSplitFilter'].forEach((id) => {
+  ['txSearch', 'txMonthFilter', 'txCategoryFilter', 'txSplitFilter', 'txReimbFilter'].forEach((id) => {
     $(id).addEventListener('input', renderTransactionsView);
     $(id).addEventListener('change', renderTransactionsView);
+  });
+
+  $$('.tx-table th.sortable').forEach((th) => {
+    th.addEventListener('click', () => {
+      const col = th.dataset.sort;
+      if (txSortCol === col) {
+        txSortDir = txSortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        txSortCol = col;
+        txSortDir = col === 'date' || col === 'amount' ? 'desc' : 'asc';
+      }
+      renderTransactionsView();
+    });
   });
 
   // New Category Form
@@ -1023,8 +1063,10 @@ function initOtherEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const chosenType = $('csvImportType').value;
+      const typeLabel = chosenType === 'expense' ? 'SPESE' : chosenType === 'income' ? 'ENTRATE' : 'INVESTIMENTI';
       const text = await file.text();
-      const imported = parseExcelCsv(text);
+      const imported = parseExcelCsv(text, chosenType);
       if (imported.length === 0) {
         showToast('Nessuna riga valida trovata nel CSV');
         e.target.value = '';
@@ -1032,27 +1074,33 @@ function initOtherEvents() {
       }
 
       const replace = confirm(
-        `Trovati ${imported.length} movimenti nel CSV.\n\nOK = SOSTITUISCI i movimenti attuali\nAnnulla = AGGIUNGI in coda a quelli esistenti`
+        `Trovati ${imported.length} movimenti (${typeLabel}) nel CSV.\n\nOK = SOSTITUISCI solo le ${typeLabel} attuali\nAnnulla = AGGIUNGI in coda alle ${typeLabel} esistenti`
       );
 
-      let nextId = replace ? 1 : state.transactions.reduce((max, t) => Math.max(max, t.id || 0), 0) + 1;
-      const normalized = imported.map((item) => ({ ...item, id: nextId++ }));
+      const baseTransactions = replace
+        ? state.transactions.filter((t) => t.type !== chosenType)
+        : state.transactions;
+
+      let nextId = baseTransactions.reduce((max, t) => Math.max(max, t.id || 0), 0) + 1;
+      const normalized = imported.map((item) => ({ ...item, type: chosenType, id: nextId++ }));
 
       // Add any missing expense categories found in CSV
-      normalized.forEach((tx) => {
-        if (tx.type === 'expense' && tx.category) {
-          const exists = state.categories.some((c) => c.name.toLowerCase() === tx.category.toLowerCase());
-          if (!exists) {
-            state.categories.push({ id: tx.category, name: tx.category, tracking: 'none', budget: null, note: '' });
+      if (chosenType === 'expense') {
+        normalized.forEach((tx) => {
+          if (tx.category) {
+            const exists = state.categories.some((c) => c.name.toLowerCase() === tx.category.toLowerCase());
+            if (!exists) {
+              state.categories.push({ id: tx.category, name: tx.category, tracking: 'none', budget: null, note: '' });
+            }
           }
-        }
-      });
+        });
+      }
 
-      state.transactions = replace ? normalized : [...state.transactions, ...normalized];
+      state.transactions = [...baseTransactions, ...normalized];
       saveState(state);
       syncPushBackground();
       renderAll();
-      showToast(`Importati ${normalized.length} movimenti dal CSV!`);
+      showToast(`Importati ${normalized.length} movimenti in ${typeLabel}!`);
     } catch (err) {
       console.error(err);
       showToast('Errore durante la lettura del CSV');
@@ -1147,7 +1195,7 @@ function parseDateFlexible(raw) {
   return `${y}-${mo}-${d}`;
 }
 
-function parseExcelCsv(text) {
+function parseExcelCsv(text, forcedType = 'expense') {
   const cleanText = text.replace(/^\uFEFF/, '');
   const lines = cleanText.split(/\r?\n/).filter((l) => l.trim().length > 0);
   if (lines.length < 2) return [];
@@ -1157,13 +1205,15 @@ function parseExcelCsv(text) {
   const headers = splitCsvLine(firstLine, delimiter).map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
 
   const findCol = (candidates) => headers.findIndex((h) => candidates.some((c) => h.includes(c)));
-  const idxDesc = findCol(['descrizione', 'spesa', 'nome', 'description']);
+  const idxDesc = findCol(['descrizione', 'spesa', 'entrata', 'investimento', 'nome', 'description']);
   const idxAmt = findCol(['ammontare', 'importo', 'totale', 'amount']);
   const idxDate = findCol(['data', 'date']);
   const idxCat = findCol(['categoria', 'category']);
-  const idxType = findCol(['tipo', 'type']);
   const idxSplit = findCol(['dividere', 'split']);
   const idxReimb = findCol(['rimborsato', 'reimbursed']);
+
+  const defaultCat =
+    forcedType === 'income' ? 'stipendio' : forcedType === 'investment' ? 'ETF / Azioni' : 'altro';
 
   const items = [];
   for (let i = 1; i < lines.length; i++) {
@@ -1173,20 +1223,13 @@ function parseExcelCsv(text) {
     const date = parseDateFlexible(idxDate >= 0 ? cols[idxDate] : cols[3]);
     if (!description || Number.isNaN(amount) || amount <= 0 || !date) continue;
 
-    let type = 'expense';
-    if (idxType >= 0 && cols[idxType]) {
-      const t = cols[idxType].toLowerCase();
-      if (t.includes('incom') || t.includes('entrat')) type = 'income';
-      else if (t.includes('invest')) type = 'investment';
-    }
-
-    const category = (idxCat >= 0 ? cols[idxCat] : '').trim().toLowerCase() || (type === 'expense' ? 'altro' : 'stipendio');
+    const category = (idxCat >= 0 ? cols[idxCat] : '').trim().toLowerCase() || defaultCat;
     const rawSplit = (idxSplit >= 0 ? cols[idxSplit] : 'NO').trim().toUpperCase();
-    const split = rawSplit === 'SI' || rawSplit === 'SÌ' ? 'SI' : 'NO';
+    const split = forcedType === 'expense' && (rawSplit === 'SI' || rawSplit === 'SÌ') ? 'SI' : 'NO';
     const rawReimb = (idxReimb >= 0 ? cols[idxReimb] : '').trim().toUpperCase();
     const reimbursed = split === 'SI' ? (rawReimb === 'SI' || rawReimb === 'SÌ' ? 'SI' : 'NO') : '—';
 
-    items.push({ type, description, amount, date, category, split, reimbursed });
+    items.push({ type: forcedType, description, amount, date, category, split, reimbursed });
   }
   return items;
 }
