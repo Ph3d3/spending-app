@@ -277,8 +277,8 @@ function renderChart(summary) {
         {
           label: 'Spese',
           data: expData,
-          borderColor: '#dc2626',
-          backgroundColor: '#dc2626',
+          borderColor: '#f87171',
+          backgroundColor: '#f87171',
           pointStyle: 'triangle',
           pointRadius: 5,
           borderWidth: 2.2,
@@ -287,8 +287,8 @@ function renderChart(summary) {
         {
           label: 'Entrate',
           data: incData,
-          borderColor: '#16a34a',
-          backgroundColor: '#16a34a',
+          borderColor: '#4ade80',
+          backgroundColor: '#4ade80',
           pointStyle: 'circle',
           pointRadius: 4.5,
           borderWidth: 2.2,
@@ -297,7 +297,7 @@ function renderChart(summary) {
         {
           label: 'Media Spese',
           data: avgExpLine,
-          borderColor: 'rgba(220, 38, 38, 0.45)',
+          borderColor: 'rgba(248, 113, 113, 0.45)',
           borderDash: [6, 5],
           borderWidth: 1.5,
           pointRadius: 0
@@ -305,7 +305,7 @@ function renderChart(summary) {
         {
           label: 'Media Entrate',
           data: avgIncLine,
-          borderColor: 'rgba(22, 163, 74, 0.45)',
+          borderColor: 'rgba(74, 222, 128, 0.45)',
           borderDash: [6, 5],
           borderWidth: 1.5,
           pointRadius: 0
@@ -319,7 +319,7 @@ function renderChart(summary) {
       plugins: {
         legend: {
           position: 'top',
-          labels: { usePointStyle: true, boxWidth: 8, font: { size: 11 } }
+          labels: { usePointStyle: true, boxWidth: 8, color: '#cbd5e1', font: { size: 11 } }
         },
         tooltip: {
           callbacks: {
@@ -328,9 +328,15 @@ function renderChart(summary) {
         }
       },
       scales: {
+        x: {
+          ticks: { color: '#94a3b8' },
+          grid: { color: 'rgba(148, 163, 184, 0.1)' }
+        },
         y: {
           beginAtZero: true,
+          grid: { color: 'rgba(148, 163, 184, 0.1)' },
           ticks: {
+            color: '#94a3b8',
             callback: (v) => '€ ' + v.toLocaleString('it-IT')
           }
         }
@@ -543,7 +549,13 @@ function renderTransactionsView() {
   });
 }
 
+let lastInlineToggleAt = 0;
+
 function toggleTransactionSplit(id) {
+  const now = Date.now();
+  if (now - lastInlineToggleAt < 250) return;
+  lastInlineToggleAt = now;
+
   const tx = state.transactions.find((t) => t.id === id);
   if (!tx) return;
   if (tx.split === 'SI') {
@@ -559,6 +571,10 @@ function toggleTransactionSplit(id) {
 }
 
 function toggleTransactionReimbursed(id) {
+  const now = Date.now();
+  if (now - lastInlineToggleAt < 250) return;
+  lastInlineToggleAt = now;
+
   const tx = state.transactions.find((t) => t.id === id);
   if (!tx || tx.split !== 'SI') return;
   tx.reimbursed = tx.reimbursed === 'SI' ? 'NO' : 'SI';
@@ -850,7 +866,7 @@ function initModalEvents() {
 
       if (parsed.amount != null) $('txAmount').value = parsed.amount.toFixed(2);
       if (parsed.date) $('txDate').value = parsed.date;
-      if (parsed.description && !$('txDescription').value) {
+      if (parsed.description) {
         $('txDescription').value = parsed.description;
       }
 

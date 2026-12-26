@@ -4,9 +4,10 @@ const CATEGORY_KEYWORDS = {
   'spesa alimentare': [
     'lidl', 'esselunga', 'coop', 'conad', 'carrefour', 'eurospin', 'md', 'aldi',
     'ipertosano', 'iper', 'pam', 'unes', 'bennet', 'famila', 'despar', 'penny',
-    'supermercato', 'alimentari', 'panificio', 'panetteria', 'frutta', 'verdura',
-    'macelleria', 'ortofrutta', 'gastronomia', 'latticini', 'salumi', 'surgelati',
-    'latte', 'pane', 'spesa', 'detersivo', 'acqua minerale', 'iva 4%'
+    'tigros', 'crai', 'sigma', 'supermercato', 'alimentari', 'panificio', 'panetteria',
+    'frutta', 'verdura', 'macelleria', 'ortofrutta', 'gastronomia', 'latticini',
+    'salumi', 'surgelati', 'latte', 'pane', 'spesa', 'detersivo', 'acqua minerale',
+    'iva 4%', '€/kg', 'reparto alimentare'
   ],
   'benzina': [
     'benzina', 'senza piombo', 'verde', 'e5', 'e10', 'eni', 'agip', 'q8', 'ip',
@@ -232,11 +233,12 @@ export function parseReceiptText(rawText) {
     }
   }
 
-  // 3. Extract Description (first meaningful non-numeric header line)
+  // 3. Extract Description (skip fiscal/address boilerplate to find store/merchant name)
   let description = '';
-  for (const line of lines.slice(0, 6)) {
+  const skipPattern = /^(data|ora|scontrino|documento|ricevuta|p\.?\s*iva|c\.?\s*f\.?|via\s|viale\s|corso\s|piazza\s|tel\.?|rt\s|cassa\s|operatore)/i;
+  for (const line of lines.slice(0, 10)) {
     const cleaned = line.replace(/[^a-zA-ZÀ-ÿ0-9\s&'.-]/g, '').trim();
-    if (cleaned.length >= 3 && !/^\d+$/.test(cleaned) && !/^(data|ora|scontrino|documento|ricevuta)/i.test(cleaned)) {
+    if (cleaned.length >= 3 && !/^\d+$/.test(cleaned) && !skipPattern.test(cleaned)) {
       description = cleaned.slice(0, 48);
       break;
     }
