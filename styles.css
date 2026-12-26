@@ -344,10 +344,34 @@ body {
   color: #fca5a5;
 }
 
+.income-total-box {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(34, 197, 94, 0.35);
+  color: #bbf7d0;
+}
+
+.income-total-box strong {
+  color: #86efac;
+}
+
+.invest-total-box {
+  background: rgba(167, 139, 250, 0.18);
+  border-color: rgba(167, 139, 250, 0.35);
+  color: #ddd6fe;
+}
+
+.invest-total-box strong {
+  color: #c4b5fd;
+}
+
 .month-table-wrap {
-  max-height: 640px;
+  max-height: 440px;
   overflow-y: auto;
   overflow-x: hidden;
+}
+
+.month-table-wrap-sm {
+  max-height: 220px;
 }
 
 /* Tables */
@@ -393,12 +417,12 @@ th.num, td.num {
   font-size: 0.74rem;
 }
 
-#dashMonthTable th:nth-child(1),
-#dashMonthTable td:nth-child(1) { width: 46%; }
-#dashMonthTable th:nth-child(2),
-#dashMonthTable td:nth-child(2) { width: 27%; }
-#dashMonthTable th:nth-child(3),
-#dashMonthTable td:nth-child(3) { width: 27%; }
+.month-tx-table th:nth-child(1),
+.month-tx-table td:nth-child(1) { width: 46%; }
+.month-tx-table th:nth-child(2),
+.month-tx-table td:nth-child(2) { width: 27%; }
+.month-tx-table th:nth-child(3),
+.month-tx-table td:nth-child(3) { width: 27%; }
 
 .budget-table th:nth-child(1),
 .budget-table td:nth-child(1) { width: 34%; white-space: normal; }
@@ -454,6 +478,14 @@ th.num, td.num {
   position: relative;
   height: 300px;
   width: 100%;
+}
+
+.chart-container-pie {
+  height: 320px;
+}
+
+.chart-container-budget {
+  height: 240px;
 }
 
 .chart-legend-note {

@@ -33,6 +33,8 @@ let txSortDir = 'desc';
 let modalType = 'expense';
 let suggestedCatName = null;
 let chartInstance = null;
+let categoryPieInstance = null;
+let budgetBarInstance = null;
 
 // DOM Helpers
 const $ = (id) => document.getElementById(id);
@@ -112,40 +114,48 @@ function initNavigation() {
   $('btnEditBudgetsFromDash').addEventListener('click', () => switchView('categories'));
 }
 
-// Render Dashboard Left Column (Monthly Expenses)
-function renderDashboardLeft() {
-  const expenses = getYearTransactions('expense')
+// Render Dashboard Left Column (Monthly Expenses, Income, Investments)
+function renderMonthlyCard(type, tbodyId, totalId, emptyId, rgbaRgb) {
+  const items = getYearTransactions(type)
     .filter((t) => getMonthIndex(t.date) === selectedMonth)
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const total = expenses.reduce((s, t) => s + Number(t.amount || 0), 0);
-  $('dashMonthTotal').textContent = formatEUR(total);
-  $('mobMonthName').textContent = MONTHS_IT[selectedMonth].slice(0, 3);
-  $('mobMonthTotal').textContent = formatEURCompact(total);
+  const total = items.reduce((s, t) => s + Number(t.amount || 0), 0);
+  $(totalId).textContent = formatEUR(total);
 
-  const tbody = $('dashMonthTbody');
-  const emptyEl = $('dashMonthEmpty');
+  const tbody = $(tbodyId);
+  const emptyEl = $(emptyId);
   tbody.innerHTML = '';
 
-  if (expenses.length === 0) {
+  if (items.length === 0) {
     emptyEl.classList.remove('hidden');
-    return;
+    return total;
   }
   emptyEl.classList.add('hidden');
 
-  const maxAmt = Math.max(...expenses.map((e) => Number(e.amount || 0)), 1);
-  expenses.forEach((tx) => {
+  const maxAmt = Math.max(...items.map((e) => Number(e.amount || 0)), 1);
+  items.forEach((tx) => {
     const tr = document.createElement('tr');
     const ratio = Math.min(1, Number(tx.amount || 0) / maxAmt);
     const alpha = (0.04 + ratio * 0.24).toFixed(2);
     tr.innerHTML = `
       <td class="desc-cell" title="${escapeHtml(tx.description)}">${escapeHtml(tx.description)}</td>
-      <td class="num" style="background: rgba(220, 38, 38, ${alpha}); font-weight: 600;">${formatEUR(tx.amount)}</td>
+      <td class="num" style="background: rgba(${rgbaRgb}, ${alpha}); font-weight: 600;">${formatEUR(tx.amount)}</td>
       <td class="num">${formatDateIT(tx.date)}</td>
     `;
-    tr.addEventListener('click', () => openTxModal('expense', tx));
+    tr.addEventListener('click', () => openTxModal(type, tx));
     tbody.appendChild(tr);
   });
+  return total;
+}
+
+function renderDashboardLeft() {
+  const expTotal = renderMonthlyCard('expense', 'dashMonthTbody', 'dashMonthTotal', 'dashMonthEmpty', '220, 38, 38');
+  $('mobMonthName').textContent = MONTHS_IT[selectedMonth].slice(0, 3);
+  $('mobMonthTotal').textContent = formatEURCompact(expTotal);
+
+  renderMonthlyCard('income', 'dashMonthIncomeTbody', 'dashMonthIncomeTotal', 'dashMonthIncomeEmpty', '34, 197, 94');
+  renderMonthlyCard('investment', 'dashMonthInvestTbody', 'dashMonthInvestTotal', 'dashMonthInvestEmpty', '167, 139, 250');
 }
 
 // Render Dashboard Center (Bilancio Table + Chart)
@@ -255,6 +265,79 @@ function renderBilancioTable() {
   });
 
   renderChart(summary);
+  renderCategoryPieChart();
+}
+
+const PIE_COLORS = [
+  '#3b82f6', '#f87171', '#4ade80', '#fbbf24', '#a78bfa',
+  '#2dd4bf', '#fb923c', '#f472b6', '#38bdf8', '#a3e635',
+  '#e879f9', '#facc15', '#60a5fa', '#34d399', '#c084fc',
+  '#fb7185', '#22d3ee', '#94a3b8', '#f59e0b'
+];
+
+function renderCategoryPieChart() {
+  const ctx = $('categoryPieChart');
+  if (!ctx || typeof window.Chart === 'undefined') return;
+
+  const expenses = getYearTransactions('expense');
+  const totalsByCat = {};
+  let grandTotal = 0;
+  expenses.forEach((tx) => {
+    const cat = tx.category || 'altro';
+    const amt = Number(tx.amount || 0);
+    totalsByCat[cat] = (totalsByCat[cat] || 0) + amt;
+    grandTotal += amt;
+  });
+
+  $('catPieTotalNote').textContent = `Totale: ${formatEUR(grandTotal)}`;
+
+  const entries = Object.entries(totalsByCat)
+    .filter(([, v]) => v > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  if (categoryPieInstance) {
+    categoryPieInstance.destroy();
+  }
+
+  categoryPieInstance = new window.Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: entries.map(([cat]) => cat),
+      datasets: [
+        {
+          data: entries.map(([, val]) => Math.round(val * 100) / 100),
+          backgroundColor: entries.map((_, i) => PIE_COLORS[i % PIE_COLORS.length]),
+          borderColor: '#111827',
+          borderWidth: 2
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      cutout: '52%',
+      plugins: {
+        legend: {
+          position: 'right',
+          labels: {
+            color: '#cbd5e1',
+            boxWidth: 11,
+            padding: 10,
+            font: { size: 11 }
+          }
+        },
+        tooltip: {
+          callbacks: {
+            label: (c) => {
+              const val = Number(c.parsed || 0);
+              const pct = grandTotal > 0 ? ((val / grandTotal) * 100).toFixed(1) : '0.0';
+              return ` ${c.label}: ${formatEUR(val)} (${pct}%)`;
+            }
+          }
+        }
+      }
+    }
+  });
 }
 
 function renderChart(summary) {
@@ -427,6 +510,82 @@ function renderBudgetAndMonitoring() {
       switchView('transactions');
     });
     monTbody.appendChild(tr);
+  });
+
+  renderBudgetBarChart(budgetCats, spentByCategory);
+}
+
+function renderBudgetBarChart(budgetCats, spentByCategory) {
+  const ctx = $('budgetBarChart');
+  if (!ctx || typeof window.Chart === 'undefined') return;
+
+  const labels = budgetCats.map((c) => c.name.toUpperCase());
+  const pctValues = budgetCats.map((c) => {
+    const planned = Number(c.budget || 0);
+    const actual = spentByCategory[c.name] || 0;
+    return planned > 0 ? Math.round((actual / planned) * 100) : 0;
+  });
+
+  const barColors = pctValues.map((pct) => {
+    if (pct > 100) return '#f87171';
+    if (pct >= 80) return '#fbbf24';
+    return '#4ade80';
+  });
+
+  if (budgetBarInstance) {
+    budgetBarInstance.destroy();
+  }
+
+  budgetBarInstance = new window.Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: '% Budget Utilizzato',
+          data: pctValues,
+          backgroundColor: barColors,
+          borderRadius: 6,
+          barThickness: 16
+        }
+      ]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: (c) => {
+              const cat = budgetCats[c.dataIndex];
+              const actual = spentByCategory[cat.name] || 0;
+              const planned = Number(cat.budget || 0);
+              return ` ${c.parsed.x}% (${formatEURCompact(actual)} / ${formatEURCompact(planned)})`;
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          beginAtZero: true,
+          suggestedMax: 120,
+          grid: { color: 'rgba(148, 163, 184, 0.12)' },
+          ticks: {
+            color: '#94a3b8',
+            callback: (v) => `${v}%`
+          }
+        },
+        y: {
+          grid: { display: false },
+          ticks: {
+            color: '#cbd5e1',
+            font: { size: 10, weight: '600' }
+          }
+        }
+      }
+    }
   });
 }
 
@@ -816,6 +975,8 @@ function initModalEvents() {
   $('btnQuickScan').addEventListener('click', () => openTxModal('expense', null, true));
   $('btnMobAdd').addEventListener('click', () => openTxModal('expense'));
   $('btnAddForMonth').addEventListener('click', () => openTxModal('expense'));
+  $('btnAddIncomeForMonth').addEventListener('click', () => openTxModal('income'));
+  $('btnAddInvestForMonth').addEventListener('click', () => openTxModal('investment'));
   $('btnTxAdd').addEventListener('click', () => openTxModal(activeTxType));
   $('btnTxScan').addEventListener('click', () => openTxModal('expense', null, true));
 

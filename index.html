@@ -96,7 +96,7 @@
               </div>
 
               <div class="month-table-wrap">
-                <table class="compact-table" id="dashMonthTable">
+                <table class="compact-table month-tx-table" id="dashMonthTable">
                   <thead>
                     <tr>
                       <th>SPESA</th>
@@ -108,6 +108,58 @@
                 </table>
                 <div id="dashMonthEmpty" class="empty-state hidden">
                   Nessuna spesa registrata in questo mese.
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>ENTRATE MESE</h3>
+                <button id="btnAddIncomeForMonth" class="btn-icon-sm" title="Aggiungi entrata in questo mese">＋</button>
+              </div>
+              <div class="month-total-box income-total-box">
+                <span>TOTALE ENTRATE MESE</span>
+                <strong id="dashMonthIncomeTotal">€ 0,00</strong>
+              </div>
+              <div class="month-table-wrap month-table-wrap-sm">
+                <table class="compact-table month-tx-table" id="dashMonthIncomeTable">
+                  <thead>
+                    <tr>
+                      <th>ENTRATA</th>
+                      <th class="num">AMMONTARE</th>
+                      <th class="num">DATA</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashMonthIncomeTbody"></tbody>
+                </table>
+                <div id="dashMonthIncomeEmpty" class="empty-state hidden">
+                  Nessuna entrata registrata in questo mese.
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>INVESTIMENTI MESE</h3>
+                <button id="btnAddInvestForMonth" class="btn-icon-sm" title="Aggiungi investimento in questo mese">＋</button>
+              </div>
+              <div class="month-total-box invest-total-box">
+                <span>TOTALE INVESTIMENTI MESE</span>
+                <strong id="dashMonthInvestTotal">€ 0,00</strong>
+              </div>
+              <div class="month-table-wrap month-table-wrap-sm">
+                <table class="compact-table month-tx-table" id="dashMonthInvestTable">
+                  <thead>
+                    <tr>
+                      <th>INVESTIMENTO</th>
+                      <th class="num">AMMONTARE</th>
+                      <th class="num">DATA</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dashMonthInvestTbody"></tbody>
+                </table>
+                <div id="dashMonthInvestEmpty" class="empty-state hidden">
+                  Nessun investimento registrato in questo mese.
                 </div>
               </div>
             </div>
@@ -147,6 +199,16 @@
                 <canvas id="speseEntrateChart"></canvas>
               </div>
             </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <h3>Spese per Categoria (<span class="js-year-label">2026</span>)</h3>
+                <div class="chart-legend-note" id="catPieTotalNote">Totale: € 0,00</div>
+              </div>
+              <div class="chart-container chart-container-pie">
+                <canvas id="categoryPieChart"></canvas>
+              </div>
+            </div>
           </div>
 
           <!-- RIGHT COLUMN: BUDGET (Spending Review) + MONITORAGGIO -->
@@ -169,6 +231,16 @@
                   <tbody id="budgetTbody"></tbody>
                   <tfoot id="budgetTfoot"></tfoot>
                 </table>
+              </div>
+            </div>
+
+            <div class="card chart-card">
+              <div class="card-header">
+                <h3>Avanzamento Budget (<span class="js-year-label">2026</span>)</h3>
+                <span class="muted-hint">% su previsto</span>
+              </div>
+              <div class="chart-container chart-container-budget">
+                <canvas id="budgetBarChart"></canvas>
               </div>
             </div>
 
